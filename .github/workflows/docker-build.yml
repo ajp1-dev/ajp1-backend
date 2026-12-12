@@ -95,7 +95,7 @@ jobs:
           for t in $TAGS; do echo "  ${IMG}:${t}"; done
 
       - name: 准备 Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: 登录 ghcr.io
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)
