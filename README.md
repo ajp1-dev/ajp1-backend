@@ -1,6 +1,10 @@
-# ajp1-backend · AJP1 适老化设备统一后端
+# ajp1-backend · 适老化设备统一后端
 
-[AJP1 生态](https://github.com/ajp1-dev)的统一后端：所有家庭的老人音箱（网关）与适老化设备都接入这里——设备事件经 MQTT 上送、命令下发、家属端 API、提醒与回执、自研语音链路（ASR / TTS / 对话编排）、记忆与人格、多模型网关，单一镜像部署。
+[AJP1 生态](https://github.com/ajp1-dev)的后端服务：老人陪伴机器人的语音链路（自研 ASR / TTS / 对话编排，不依赖第三方语音服务器）、设备绑定、提醒与回执、形象与人格、多模型网关、家属端 API 与双界面（管理后台 + 用户端），单一镜像部署。
+
+**当前状态**：这是已上线运行的系统（原 elder-xiaomi 项目）的服务端部分，2026-12-13 拆分导入本仓库。它现在只服务陪伴机器人一种设备，还不是多设备统一后端。
+
+**重写目标**：按 [AJP1 协议](https://github.com/ajp1-dev/aging-device-open-protocol)（线级规范 v0.4 已冻结）扩展为适老化设备统一后端：所有家庭的音箱网关经 MQTT 上送设备事件（雷达跌倒、药箱服药等）、命令下发、跨设备类型注册表与可靠投递，家属端一个入口看全屋设备。路线见下「状态」一节。
 
 ## 状态
 
@@ -26,6 +30,6 @@
 
 ## 相关仓库
 
-- 协议：[aging-device-open-protocol](https://github.com/25283531/aging-device-open-protocol)（线级规范 v0.4 已冻结）
+- 协议：[aging-device-open-protocol](https://github.com/ajp1-dev/aging-device-open-protocol)（线级规范 v0.4 已冻结）
 - 机器人（网关参考实现）：[voice-avatar-box](https://github.com/ajp1-dev/voice-avatar-box)
 - 组织主页：[ajp1-dev](https://github.com/ajp1-dev)
