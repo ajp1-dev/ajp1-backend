@@ -43,6 +43,13 @@ FW = ROOT / "firmware"
 ELDER = FW / "components" / "elder"          # 源组件（注入副本由 merge 生成）
 MAIN = FW / "xiaozhi" / "main"
 
+# 仓库拆分（2026-12-13）后 firmware/ 在 voice-avatar-box 仓库。本仓只跑
+# 服务端判据（第 1、2 条 + 第 5 条服务端半边）；固件静态判据（第 3、4 条
+# 与第 5 条固件半边）在机器人仓 tools/smoke_voice_input_medcard_fw.py
+# 由 firmware-build.yml 执行。这里显式跳过并计数，不许静默少跑。
+FW_AVAILABLE = ELDER.is_dir()
+skipped: list[str] = []
+
 results: list[tuple[bool, str, str]] = []
 
 
@@ -210,6 +217,10 @@ def t2_drop_thinking() -> None:
 
 # ================================== 3. 长按服药确认必须有声音（固件）
 def t3_med_clip() -> None:
+    if not FW_AVAILABLE:
+        skipped.append("t3_med_clip（固件判据，见 voice-avatar-box 仓）")
+        print("\n── t3_med_clip 跳过：firmware/ 不在本仓（拆分后在机器人仓跑）──")
+        return
     print("\n── 3. 长按服药确认必须有声音（用户：没有提示音、松开也没声音）──")
     bridge = strip_comments((ELDER / "src" / "elder_bridge.cc")
                             .read_text(encoding="utf-8"))
@@ -247,6 +258,10 @@ def t3_med_clip() -> None:
 
 # ================================ 4. 服药卡片要显示药名 + 剂量（固件）
 def t4_med_card() -> None:
+    if not FW_AVAILABLE:
+        skipped.append("t4_med_card（固件判据，见 voice-avatar-box 仓）")
+        print("\n── t4_med_card 跳过：firmware/ 不在本仓（拆分后在机器人仓跑）──")
+        return
     print("\n── 4. 服药提醒卡片要有药名与剂量（用户：只显示了标题）──")
     hdr = strip_comments((ELDER / "include" / "elder_reminder.h")
                          .read_text(encoding="utf-8"))
@@ -299,6 +314,15 @@ def t4_med_card() -> None:
 # ==================== 5. 按键唤醒要能解掉服务端待机冷却（固件 + 服务端）
 def t5_wake_clears_cooldown() -> None:
     print("\n── 5. 按键唤醒必须能解掉服务端 180 秒待机冷却 ──")
+    if FW_AVAILABLE:
+        _t5_firmware()
+    else:
+        skipped.append("t5 固件半边（见 voice-avatar-box 仓）")
+        print("（固件半边跳过：firmware/ 不在本仓）")
+    _t5_server()
+
+
+def _t5_firmware() -> None:
     app = strip_comments((MAIN / "application.cc").read_text(encoding="utf-8"))
     body = func_body(app, "void Application::SetDeviceState")
     check("SendWakeWordDetected" in body,
@@ -308,6 +332,23 @@ def t5_wake_clears_cooldown() -> None:
           "判据是 Idle → Listening 这一次跃迁",
           "无条件发 ⇒ 播报完自动回 listening 也会解冷却，'退下吧'就不生效了")
 
+    check("SendWakeWordDetected(\"按键唤醒\", false)" in body,
+          "固件按键唤醒带 greet=false",
+          "不带 ⇒ 新服务端会念寒暄；这条链路的失败形态只有耳朵能发现")
+
+    proto_h = strip_comments((MAIN / "protocols" / "protocol.h")
+                             .read_text(encoding="utf-8"))
+    proto_c = strip_comments((MAIN / "protocols" / "protocol.cc")
+                             .read_text(encoding="utf-8"))
+    check("bool greet = true" in proto_h,
+          "SendWakeWordDetected 的 greet 默认 true（唤醒词那条路不变）",
+          "默认 false ⇒ 真唤醒词也不应答了，老人以为没唤醒")
+    check('"\\,\\"greet\\":false"' in proto_c or '\\"greet\\":false' in proto_c,
+          "greet=false 时才在报文里加这个字段",
+          "无条件加 ⇒ 默认报文与升级前不再逐字节一致，排查多一个变量")
+
+
+def _t5_server() -> None:
     src = strip_comments((ROOT / "server" / "app" / "voice" / "session.py")
                          .read_text(encoding="utf-8"))
     listen = py_func(src, "async def _on_listen")
@@ -325,22 +366,6 @@ def t5_wake_clears_cooldown() -> None:
           "判成 `not obj.get(...)` ⇒ 老固件不带该字段，所有唤醒都不应答且不报错")
     check("if not no_greet:" in listen,
           "greet=false 时跳过唤醒应答", "跳过这一判 ⇒ 按键唤醒也念一句寒暄，吃掉老人开口")
-    check("SendWakeWordDetected(\"按键唤醒\", false)" in body,
-          "固件按键唤醒带 greet=false",
-          "不带 ⇒ 新服务端会念寒暄；这条链路的失败形态只有耳朵能发现")
-
-    proto_h = strip_comments((MAIN / "protocols" / "protocol.h")
-                             .read_text(encoding="utf-8"))
-    proto_c = strip_comments((MAIN / "protocols" / "protocol.cc")
-                             .read_text(encoding="utf-8"))
-    check("bool greet = true" in proto_h,
-          "SendWakeWordDetected 的 greet 默认 true（唤醒词那条路不变）",
-          "默认 false ⇒ 真唤醒词也不应答了，老人以为没唤醒")
-    check('"\\,\\"greet\\":false"' in proto_c or '\\"greet\\":false' in proto_c,
-          "greet=false 时才在报文里加这个字段",
-          "无条件加 ⇒ 默认报文与升级前不再逐字节一致，排查多一个变量")
-
-
 def t6_workflow() -> None:
     print("\n── 6. 这个脚本必须在 CI 里真的被执行 ──")
     wf = (ROOT / ".github" / "workflows" / "server-ci.yml").read_text(encoding="utf-8")
@@ -357,6 +382,8 @@ def main() -> int:
     t5_wake_clears_cooldown()
     t6_workflow()
 
+    if skipped:
+        print(f"跳过 {len(skipped)} 组：{skipped}")
     passed = sum(1 for ok, _, _ in results if ok)
     failed = len(results) - passed
     for ok, name, detail in results:
