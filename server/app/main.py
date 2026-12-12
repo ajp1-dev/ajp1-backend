@@ -35,7 +35,7 @@ from .config import (
 )
 from .db import SessionLocal, get_db, init_db
 from .models import Avatar
-from .routers import (admin_presets, avatars, auth, chat_quota, device_api, devices,
+from .routers import (admin_presets, ajp1, avatars, auth, chat_quota, device_api, devices,
                       geo as geo_router, home, mail, providers, reminders, roles,
                       stats, support, usage, voice_speakers, weather as weather_router)
 from .schema_patch import run_all as run_schema_upgrade
@@ -640,6 +640,11 @@ app.add_middleware(
 for r in (auth.router, devices.router, reminders.router, avatars.router,
           providers.router, roles.router, stats.router, device_api.router, home.router):
     app.include_router(r)
+
+# AJP1 统一设备后端家属端 API：家庭/设备/事件/命令。事件入站走 MQTT
+# （ELDER_AJP1_MQTT 门控，见 app/ajp1/ 与 docs/设计-AJP1-MQTT事件层.md）；
+# API 本身不依赖 MQTT 是否启用（命令先落库排队，网关上线补发）。
+app.include_router(ajp1.router)
 
 # 展示时区判定：/api/geo/timezone。**无鉴权**（登录页与首屏都要用），
 # 输出只有时区名/国家码/偏移，不含用户数据。判定逻辑在 app/geo.py。

@@ -723,18 +723,24 @@ _transports: Any = None
 
 
 async def start_transports() -> None:
-    """启动 MQTT broker + UDP 网关（``ELDER_MQTT_PORT>0`` 才真起）。
+    """启动 MQTT broker（语音 ``ELDER_MQTT_PORT>0`` 或 AJP1 事件层开启时）。
 
     由 ``main.py`` 的 lifespan 调用，**不在 import 期起**：import 时没有
     事件循环，且冒烟脚本要能显式控制启停。幂等：重复调用直接返回。
+
+    AJP1 与语音 MQTT 解耦：只开 AJP1 时 broker 用默认口 1883 只服务
+    elder/ 主题，OTA 不下发 mqtt 段（存量设备不切语音通道，见 config）。
     """
     global _transports
-    if config.MQTT_PORT <= 0:
+    if config.MQTT_PORT <= 0 and not config.AJP1_MQTT:
         return
     if _transports is not None:
         return
     from .mqtt_udp import MqttUdpServer
     _transports = MqttUdpServer()
+    if config.AJP1_MQTT:
+        from ..ajp1 import attach_handler
+        attach_handler(_transports)
     await _transports.start()
 
 

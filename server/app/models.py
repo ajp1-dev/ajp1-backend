@@ -1699,3 +1699,152 @@ class VoiceSpeaker(Base):
     def is_visible_to(self, user: "User") -> bool:
         """本人或管理员可见（与 can_write 同判据：没有只读的他人行）。"""
         return self.can_write(user)
+
+
+# ================================================================ AJP1 统一设备后端
+# 设计见 docs/设计-AJP1-MQTT事件层.md。音箱网关经 MQTT 上送设备事件，
+# 后端落库/去重/通知；家属命令经 MQTT 下行、command_result 回执对账。
+# 身份口径：home_id 由音箱本地随机生成（主协议 11.2），后端首次上报时
+# 学习并绑定 hub Device + owner；device_id 主题段 = node_id 小写 hex。
+
+
+class Ajp1Home(Base):
+    """一个家庭：home_id ↔ 网关（音箱 Device）↔ 家属账号的绑定。
+
+    绑定后不可更改：同一 home_id 被另一台音箱声称 = 冒充嫌疑，拒绝；
+    换音箱按协议走新 home_id + 设备重新配对，旧行 revoked_at 标记。
+    """
+
+    __tablename__ = "ajp1_homes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    #: 16 字节 home_id 的小写 hex（32 字符），MQTT 主题段同形。
+    home_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    hub_device_id: Mapped[int] = mapped_column(
+        ForeignKey("devices.id"), nullable=False, index=True)
+    owner_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True)
+    hub_online: Mapped[bool] = mapped_column(Boolean, default=False)
+    hub_last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    #: 网关能力声明（max_devices 等，主协议 11.3），hub/status 上报。
+    hub_caps: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Ajp1Device(Base):
+    """网关下挂的适老化设备（雷达/药箱/灯/…），注册表快照对账维护。"""
+
+    __tablename__ = "ajp1_devices"
+    __table_args__ = (
+        UniqueConstraint("home_pk", "node_id", name="uq_ajp1_device_home_node"),
+        Index("ix_ajp1_device_home_online", "home_pk", "online"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    home_pk: Mapped[int] = mapped_column(
+        ForeignKey("ajp1_homes.id"), nullable=False, index=True)
+    #: 6 字节 node_id 的小写 hex（12 字符），MQTT 主题 device_id 段同形。
+    node_id: Mapped[str] = mapped_column(String(12), index=True)
+    #: 线级设备类型枚举：0=radar 1=light 2=switch 3=sensor 4=medbox
+    #: 5=sos 6=hub（预留）。存整数，展示名由 API 层映射。
+    device_type: Mapped[int] = mapped_column(Integer, default=3)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    #: 房间枚举 0=卧室 1=客厅 2=卫生间 3=厨房 4=其他；-1=未设置。
+    room: Mapped[int] = mapped_column(Integer, default=-1)
+    pairing_level: Mapped[int] = mapped_column(Integer, default=0)
+    key_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    schema_version: Mapped[int] = mapped_column(Integer, default=1)
+    capabilities: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    battery: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    online: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    #: 事件 30 device_revoked 或注册表快照移除时标记；不删行（事件要引用）。
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Ajp1Event(Base):
+    """AJP1 事件落库（设备事件 0–29 + 网关事件 30–32）。
+
+    去重键 event_uid = home_id hex + event_id 14B hex（node_id+key_epoch+
+    boot+seq）；网关生成事件无空中身份，用 home+事件号+ts+主体拼键。
+    唯一约束是幂等的最后防线：网关重试/补发同一事件只落一行。
+    """
+
+    __tablename__ = "ajp1_events"
+    __table_args__ = (
+        Index("ix_ajp1_event_home_time", "home_pk", "received_at"),
+        Index("ix_ajp1_event_device_time", "device_pk", "received_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_uid: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    home_pk: Mapped[int] = mapped_column(
+        ForeignKey("ajp1_homes.id"), nullable=False, index=True)
+    #: 网关事件 31 无设备主体，为空。
+    device_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("ajp1_devices.id"), nullable=True, index=True)
+    event_no: Mapped[int] = mapped_column(Integer, index=True)
+    event_name: Mapped[str] = mapped_column(String(48), default="")
+    #: 告警级 0–3，与空中帧头 level 一致。
+    level: Mapped[int] = mapped_column(Integer, default=0)
+    #: 原始 JSON payload 全量保留（data/cap/ts 等），展示层再投影。
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    #: 可靠投递状态：received/stored/forwarded/notified（协议第 9 节语义）。
+    delivery_state: Mapped[str] = mapped_column(String(16), default="stored")
+    #: 网关上报时间（Unix 秒，payload.ts）；无则为后端收到时间。
+    event_ts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True)
+    notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+
+
+class Ajp1Command(Base):
+    """家属下发命令的对账行：queued → sent → acked / expired / failed。
+
+    对账主键是本表 id（后端分配）；correlation 是网关帧头
+    hub_boot+hub_seq 的 hex 记录，只存档不作对账键（设计待定问题 4 的
+    拍板结果）。command_result 事件带回的 correlation 与本表 sent 时
+    记录的下发序号映射由 handler 维护（payload 里带 command_pk 回声）。
+    """
+
+    __tablename__ = "ajp1_commands"
+    __table_args__ = (
+        Index("ix_ajp1_command_home_state", "home_pk", "state"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    home_pk: Mapped[int] = mapped_column(
+        ForeignKey("ajp1_homes.id"), nullable=False, index=True)
+    device_pk: Mapped[int] = mapped_column(
+        ForeignKey("ajp1_devices.id"), nullable=False, index=True)
+    #: 线级命令号（0x40–0x46 的十进制）。
+    command_no: Mapped[int] = mapped_column(Integer)
+    command_name: Mapped[str] = mapped_column(String(48), default="")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    correlation: Mapped[str] = mapped_column(String(16), default="")
+    state: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by: Mapped[int] = mapped_column(
+        ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    acked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)

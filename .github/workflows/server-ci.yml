@@ -497,6 +497,13 @@ jobs:
       - name: MQTT+UDP 传输冒烟（broker / AES 音频面 / 端到端 + 反向变异）
         run: python tools/run_smoke.py logs/smoke_mqtt_udp.log python tools/smoke_mqtt_udp.py 8132
 
+      # AJP1 MQTT 事件层冒烟（第②期）：模拟网关注册表同步/事件上送去重/
+      # 命令下行回执/跨家庭 ACL/毒丸 + 2 条反向变异。端口 8140 已在
+      # tools/smoke_ports.py 登记；broker 口 18184（变异子进程 +100）。
+      # 生产默认关闭（ELDER_AJP1_MQTT），这里测的是开着时行为正确。
+      - name: AJP1 MQTT 事件层冒烟（事件/命令/ACL/去重 + 反向变异）
+        run: python tools/run_smoke.py logs/smoke_ajp1_mqtt.log python tools/smoke_ajp1_mqtt.py 8140
+
       # 声纹认人冒烟（F3）：提供者契约 + 说话人登记 CRUD + 端到端个性化注入。
       # 同样独立成脚本：它自己起一个**假声纹 HTTP 服务**（复刻上游
       # VoiceprintProvider 的契约），并自带 4 条反向变异（内存里改写

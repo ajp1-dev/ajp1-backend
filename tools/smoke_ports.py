@@ -167,6 +167,9 @@ DEFAULT_PORTS: dict[str, int] = {
     # 角色音色在合成路径里的优先级。它走真实 HTTP 改同一个库文件，
     # 且要读 user.html 源码，故独占一个端口。
     "smoke_role_traits_voice": 8139,
+    # AJP1 MQTT 事件层：模拟网关上送事件/注册表同步/命令下行回执/ACL。
+    # 进程内另占 MQTT 口（默认 18184，变异子进程 +100），与 8140 错开。
+    "smoke_ajp1_mqtt": 8140,
 }
 
 

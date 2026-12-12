@@ -824,6 +824,16 @@ MQTT_MAX_CONNS = int(os.getenv("ELDER_MQTT_MAX_CONNS", "128"))
 # 设备按它发 UDP 只会打到代理自己身上。
 MQTT_UDP_HOST = os.getenv("ELDER_MQTT_UDP_HOST", "").strip()
 
+# ---------------------------------------------------------------- AJP1 事件层
+# 适老化设备统一后端：音箱网关经同一进程内 broker 上送 AJP1 设备事件
+# （elder/{home_id}/... 主题，见 docs/设计-AJP1-MQTT事件层.md）。**默认关闭**。
+# 与语音 MQTT 的关系（刻意解耦，防误开）：
+#   * 本开关只决定 broker 是否处理 elder/ 主题、是否因 AJP1 而启动；
+#   * OTA 响应下发 mqtt 段（固件切 MQTT 语音通道）仍只看 ELDER_MQTT_PORT>0，
+#     开 AJP1 不会让存量设备集体切语音通道；
+#   * ELDER_MQTT_PORT=0 且本开关开时，broker 用默认口 1883 只服务 AJP1。
+AJP1_MQTT = os.getenv("ELDER_AJP1_MQTT", "0").strip() in ("1", "true", "yes")
+
 # ---------------------------------------------------------------- 声纹识别（F3）
 # 外部声纹服务的地址，形如 ``http://192.168.1.100:8005/voiceprint/health?key=XXXX``
 # （key 从 query 里解析，与上游 xiaozhi-esp32-server 的 VoiceprintProvider 同一约定）。

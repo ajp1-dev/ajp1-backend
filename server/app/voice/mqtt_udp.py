@@ -279,6 +279,24 @@ def publish_packet(topic: str, payload: bytes) -> bytes:
     return encode_packet(0x30, body)
 
 
+def topic_match(pattern: str, topic: str) -> bool:
+    """订阅模式匹配：精确匹配 + 单层通配符 ``+``（AJP1 命令主题用）。
+
+    刻意不支持 ``#`` 多层通配：网关只需 ``elder/{home}/device/+/command``
+    一条订阅，``#`` 只会放大越权订阅面（订阅别人家的全部事件）。模式与
+    主题层数必须相等，``+`` 匹配任意一层（包括空层，与 MQTT 规范一致）。
+    """
+    if pattern == topic:
+        return True
+    if "+" not in pattern:
+        return False
+    p_parts = pattern.split("/")
+    t_parts = topic.split("/")
+    if len(p_parts) != len(t_parts):
+        return False
+    return all(p == "+" or p == t for p, t in zip(p_parts, t_parts))
+
+
 async def read_packet(reader: asyncio.StreamReader) -> tuple[int, bytes] | None:
     """读一个完整 MQTT 报文。返回 None = 连接已断 / 报文畸形。"""
     try:
@@ -569,6 +587,12 @@ class _MqttConn:
             await self.writer.drain()
             log.info("[mqtt] 设备 %s 已连接（client_id=%s）",
                      self.session.mac, info["client_id"])
+            handler = self.server.ajp1_handler
+            if handler is not None:
+                try:
+                    handler.hub_online(self.session.mac, self.session.dev)
+                except Exception:  # noqa: BLE001  AJP1 钩子不拖垮语音连接
+                    log.exception("[ajp1] hub_online 异常")
             await self._pump(info["keepalive"])
         except Exception as exc:  # noqa: BLE001  单条连接的任何异常都不许拖垮进程
             log.warning("[mqtt] 连接处理异常：%s: %s", type(exc).__name__, exc)
@@ -598,10 +622,10 @@ class _MqttConn:
             elif ptype == 0xE0:                # DISCONNECT
                 log.info("[mqtt] 设备主动断开")
                 return
-            elif ptype == 0x82:                # SUBSCRIBE（设备固件不发，兜底）
-                self._on_subscribe(body)
+            elif ptype == 0x80:                # SUBSCRIBE（0x82 & 0xF0；AJP1 网关订命令主题）
+                await self._on_subscribe(body)
             elif ptype == 0xA0:                # UNSUBSCRIBE
-                self._on_unsubscribe(body)
+                await self._on_unsubscribe(body)
             elif ptype == 0x60:                # PUBACK（QoS 1 回执）
                 pass
             # 其余报文类型一律忽略：最小 broker 不实现的就当不存在。
@@ -622,12 +646,22 @@ class _MqttConn:
             packet_id = struct.unpack_from(">H", body, off)[0]
             off += 2
         payload = body[off:]
+        if topic.startswith("elder/"):
+            # AJP1 事件层：不进语音会话、不转发给其他连接。PUBACK 时机
+            # 由 handler 决定——落库提交后才 ack（STORED 语义）；handler
+            # 返回 False = 暂时失败，不 ack 等网关重试（去重兜底）。
+            ack = await self.server.route_ajp1_publish(self, topic, payload)
+            if ack and qos == 1 and packet_id is not None:
+                self.writer.write(
+                    encode_packet(0x40, struct.pack(">H", packet_id)))
+                await self.writer.drain()
+            return
         if qos == 1 and packet_id is not None:
             self.writer.write(encode_packet(0x40, struct.pack(">H", packet_id)))
             await self.writer.drain()
         self.server.route_publish(self, topic, payload)
 
-    def _on_subscribe(self, body: bytes) -> None:
+    async def _on_subscribe(self, body: bytes) -> None:
         if len(body) < 2:
             return
         packet_id = struct.unpack_from(">H", body, 0)[0]
@@ -642,16 +676,29 @@ class _MqttConn:
             off += tlen
             if off < len(body):
                 off += 1                     # requested qos 字节
-            # 只支持精确匹配：通配符订阅按字面存，永远匹配不上任何主题
-            # （宁可不匹配，也不让 '+' 悄悄变成「订阅全部」）。
+            if topic.startswith("elder/"):
+                # AJP1 主题订阅必须过 ACL：网关只能订自己 home_id 的主题。
+                # 无 handler（AJP1 未启用）或 ACL 不过 → 0x80 拒绝（MQTT
+                # 规范的订阅失败码），不存订阅。
+                if not await self.server.authorize_ajp1_subscribe(
+                        self, topic):
+                    granted.append(0x80)
+                    continue
+                self.subs.add(topic)
+                granted.append(0)
+                # 订上命令主题 = 可以补发离线排队命令了。
+                self.server.notify_ajp1_subscribed(self)
+                continue
+            # 非 AJP1 主题只支持精确匹配：通配符订阅按字面存，永远匹配
+            # 不上任何主题（宁可不匹配，也不让 '+' 悄悄变成「订阅全部」）。
             self.subs.add(topic)
             granted.append(0)
         if granted:
             self.writer.write(encode_packet(
                 0x90, struct.pack(">H", packet_id) + bytes(granted)))
-            self.writer.drain()
+            await self.writer.drain()
 
-    def _on_unsubscribe(self, body: bytes) -> None:
+    async def _on_unsubscribe(self, body: bytes) -> None:
         if len(body) < 2:
             return
         packet_id = struct.unpack_from(">H", body, 0)[0]
@@ -665,7 +712,7 @@ class _MqttConn:
             off += tlen
         self.writer.write(encode_packet(
             0xB0, struct.pack(">H", packet_id)))
-        self.writer.drain()
+        await self.writer.drain()
 
     def send_packet(self, data: bytes) -> None:
         if self.closed:
@@ -695,6 +742,10 @@ class MqttUdpServer:
     """
 
     def __init__(self) -> None:
+        # AJP1 事件层 handler（app.ajp1.handler.Ajp1Handler），由
+        # start_transports 在 ELDER_AJP1_MQTT 开启时注入；None = 未启用，
+        # elder/ 主题 publish 一律丢弃并 ack（毒丸不重试）。
+        self.ajp1_handler: Any = None
         self._sessions: dict[str, _MqttSession] = {}
         self._conns: set[_MqttConn] = set()
         self._peers: dict[tuple[str, int], str] = {}     # udp addr -> mac
@@ -704,15 +755,22 @@ class MqttUdpServer:
 
     # ---------------------------------------------------------------- 生命周期
     async def start(self) -> None:
+        # broker 口：语音 MQTT 显式配置优先；只开 AJP1 时用默认 1883。
+        # UDP 音频面只服务语音通道，语音未启用时不起（少一个暴露面）。
+        port = config.MQTT_PORT or (1883 if config.AJP1_MQTT else 0)
         self._tcp = await asyncio.start_server(
-            self._handle_conn, config.MQTT_BIND_HOST, config.MQTT_PORT)
-        loop = asyncio.get_running_loop()
-        self._udp, self._udp_proto = await loop.create_datagram_endpoint(
-            lambda: _UdpProtocol(self),
-            local_addr=(config.MQTT_BIND_HOST, config.MQTT_UDP_PORT))
-        log.info("MQTT+UDP 传输已启动：broker %s:%d（**明文**，仅限可信网络），"
-                 "UDP %s:%d", config.MQTT_BIND_HOST, config.MQTT_PORT,
-                 config.MQTT_BIND_HOST, config.MQTT_UDP_PORT)
+            self._handle_conn, config.MQTT_BIND_HOST, port)
+        if config.MQTT_PORT > 0:
+            loop = asyncio.get_running_loop()
+            self._udp, self._udp_proto = await loop.create_datagram_endpoint(
+                lambda: _UdpProtocol(self),
+                local_addr=(config.MQTT_BIND_HOST, config.MQTT_UDP_PORT))
+        log.info("MQTT 传输已启动：broker %s:%d（**明文**，仅限可信网络）"
+                 "语音=%s AJP1=%s UDP=%s",
+                 config.MQTT_BIND_HOST, port,
+                 "开" if config.MQTT_PORT > 0 else "关",
+                 "开" if config.AJP1_MQTT else "关",
+                 config.MQTT_UDP_PORT if config.MQTT_PORT > 0 else "关")
 
     async def stop(self) -> None:
         for conn in list(self._conns):
@@ -892,6 +950,11 @@ class MqttUdpServer:
         sess = conn.session
         if sess is None:
             return
+        if self.ajp1_handler is not None:
+            try:
+                self.ajp1_handler.hub_offline(sess.mac)
+            except Exception:  # noqa: BLE001  AJP1 钩子不拖垮收尸路径
+                log.exception("[ajp1] hub_offline 异常")
         conn.session = None
         mac = sess.mac
         if self._sessions.get(mac) is sess:
@@ -900,11 +963,77 @@ class MqttUdpServer:
 
     # ---------------------------------------------------------------- 主题路由
     def publish(self, topic: str, payload: bytes) -> None:
-        """服务端 → 设备：给所有订阅了该主题的连接发 PUBLISH。"""
+        """服务端 → 设备：给所有订阅了该主题的连接发 PUBLISH。
+
+        订阅匹配支持单层通配符 ``+``（AJP1 命令下行）；语音下行主题是
+        精确订阅，行为不变。
+        """
         packet = publish_packet(topic, payload)
         for conn in list(self._conns):
-            if topic in conn.subs:
+            if any(topic_match(pat, topic) for pat in conn.subs):
                 conn.send_packet(packet)
+
+    def publish_to_mac(self, mac: str, topic: str, payload: bytes) -> bool:
+        """定向下发：只发给指定 MAC 的连接（且它订阅了该主题）。
+
+        AJP1 命令下行专用。为什么不用 publish() 广播匹配：订阅 ACL 是
+        第一道防线，定向投递是第二道——即使某台网关订了别人家的命令
+        主题，命令也只会进目标网关自己的连接。返回是否实际发出。
+        """
+        packet = publish_packet(topic, payload)
+        for conn in list(self._conns):
+            sess = conn.session
+            if sess is None or sess.mac != norm_mac(mac):
+                continue
+            if any(topic_match(pat, topic) for pat in conn.subs):
+                conn.send_packet(packet)
+                return True
+            return False
+        return False
+
+    # ---------------------------------------------------------------- AJP1
+    async def route_ajp1_publish(self, conn: _MqttConn, topic: str,
+                                 payload: bytes) -> bool:
+        """elder/ 主题 publish → AJP1 handler。返回是否回 PUBACK。
+
+        无 handler（AJP1 未启用）或无会话：丢弃并 ack——毒丸消息重试
+        多少次都不会成功，不 ack 只会让网关队列堵死。
+        """
+        handler = self.ajp1_handler
+        sess = conn.session
+        if handler is None or sess is None:
+            log.warning("[ajp1] 丢弃 elder/ publish（AJP1 未启用或无会话）"
+                        " topic=%s %dB", topic, len(payload))
+            return True
+        try:
+            return bool(await handler.handle_publish(
+                sess.mac, sess.dev, topic, payload))
+        except Exception:  # noqa: BLE001  handler 异常 = 暂时失败，不 ack
+            log.exception("[ajp1] handle_publish 异常 topic=%s", topic)
+            return False
+
+    async def authorize_ajp1_subscribe(self, conn: _MqttConn,
+                                       topic: str) -> bool:
+        handler = self.ajp1_handler
+        sess = conn.session
+        if handler is None or sess is None:
+            return False
+        try:
+            return bool(await handler.authorize_subscribe(
+                sess.mac, sess.dev, topic))
+        except Exception:  # noqa: BLE001  ACL 判定异常按拒绝处理（fail-closed）
+            log.exception("[ajp1] authorize_subscribe 异常 topic=%s", topic)
+            return False
+
+    def notify_ajp1_subscribed(self, conn: _MqttConn) -> None:
+        handler = self.ajp1_handler
+        sess = conn.session
+        if handler is None or sess is None:
+            return
+        try:
+            handler.hub_subscribed(sess.mac, sess.dev)
+        except Exception:  # noqa: BLE001  补发失败不拖垮连接
+            log.exception("[ajp1] hub_subscribed 异常 mac=%s", sess.mac)
 
     def route_publish(self, conn: _MqttConn, topic: str, payload: bytes) -> None:
         """设备 → 服务端。
@@ -913,11 +1042,15 @@ class MqttUdpServer:
         设备 publish 都送进它自己那个会话。主题仍然参与匹配（别的客户端
         订阅了 device-server 也能收到），但**不会**因此多送一份进会话。
         """
-        for other in list(self._conns):
-            if other is conn:
-                continue
-            if topic in other.subs:
-                other.send_packet(publish_packet(topic, payload))
+        if not topic.startswith("elder/"):
+            # elder/ 主题永不连接间转发：一家的事件不能漏到另一家的网关，
+            # 即使订阅 ACL 有 bug 也不能（纵深防御）。正常路径下 elder/
+            # publish 已在 _on_publish 分流到 AJP1 handler，不会走到这里。
+            for other in list(self._conns):
+                if other is conn:
+                    continue
+                if topic in other.subs:
+                    other.send_packet(publish_packet(topic, payload))
         sess = conn.session
         if sess is None:
             return
