@@ -1,0 +1,3228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>老人陪伴提醒助手 · 管理后台</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --panel:#ffffff; --line:#e3e8ef; --text:#1f2937; --muted:#6b7280;
+    --brand:#2563eb; --brand-soft:#eff6ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  #app{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+  h1{font-size:19px;margin:0}
+  h2{font-size:16px;margin:0 0 12px}
+  .muted{color:var(--muted)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+        padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .row>*{margin:0}
+  header.bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+  nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  nav button{border:1px solid var(--line);background:var(--panel);border-radius:20px;
+        padding:6px 16px;cursor:pointer;color:var(--text)}
+  nav button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  button{border:1px solid var(--line);background:var(--panel);border-radius:6px;
+        padding:6px 12px;cursor:pointer;color:var(--text);font-size:13px}
+  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  button.danger{color:var(--bad);border-color:#f3c7c7}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  input,select,textarea{border:1px solid var(--line);border-radius:6px;padding:6px 9px;
+        font-size:13px;background:#fff;color:var(--text);font-family:inherit}
+  textarea{width:100%;min-height:82px;resize:vertical}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+  .grid{display:grid;gap:10px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  /* 数字列右对齐（token 用量对账场景，位数对齐才可比） */
+  th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+  code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12px}
+  .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;
+       background:var(--brand-soft);color:var(--brand)}
+  .tag.ok{background:#e8f7ee;color:var(--ok)}
+  .tag.bad{background:#fdeaea;color:var(--bad)}
+  .tag.warn{background:#fdf3e3;color:var(--warn)}
+  /* 已取消 / 已过期：终态，不该再抢注意力，用中性灰 */
+  .tag.dim{background:#f1f5f9;color:var(--muted)}
+  .kpi{background:var(--brand-soft);border-radius:var(--radius);padding:12px}
+  .kpi .n{font-size:24px;font-weight:700;color:var(--brand);line-height:1.2}
+  .kpi .l{font-size:12px;color:var(--muted)}
+  .big-code{font:22px/1.4 ui-monospace,Consolas,monospace;letter-spacing:1px;
+       background:#0f172a;color:#7dd3fc;padding:12px 16px;border-radius:8px;
+       display:inline-block;margin:8px 0}
+  /* 柱状图：高度由 track 撑满容器（flex:1），柱子用**百分比**高度自行缩放。
+     不再用「JS 算好像素高度」——那样一旦归一化基准取错数据集（曾把交互次数的
+     series 拿来当 token 的基准），柱高会算成几十万像素，从容器里向上溢出去，
+     直接盖住页面顶部的 header 与导航切换。百分比 + overflow:hidden 双保险，
+     任何数据量级下都不可能越界。 */
+  .bars{display:flex;align-items:flex-end;gap:6px;height:140px;padding-top:8px;overflow:hidden}
+  .bars .col{flex:1;min-width:0;display:flex;flex-direction:column;height:100%}
+  .bars .track{flex:1;min-height:0;display:flex;align-items:flex-end}
+  .bars .b{width:100%;background:var(--brand);border-radius:4px 4px 0 0;min-height:2px}
+  .bars .x{text-align:center;font-size:11px;color:var(--muted);margin-top:4px;
+        min-height:15px;line-height:15px;white-space:nowrap;overflow:hidden}
+  .err{background:#fdeaea;color:var(--bad);padding:8px 12px;border-radius:6px;margin-bottom:10px}
+  .mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;
+        align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto}
+  .modal{background:#fff;border-radius:12px;padding:18px;width:100%;max-width:720px}
+  .close{float:right;border:none;background:none;font-size:20px;cursor:pointer;color:var(--muted)}
+  .empty{padding:20px;text-align:center;color:var(--muted)}
+  /* ---- 人格预设页专用 ---- */
+  /* 档位按钮组：10 维 traits 绝不让运营填 0-1 浮点，一律渲染成单选按钮组。
+     选中态用「实心主色」而不是「勾」，因为按钮组是单选语义，
+     勾容易被读成多选（多选会让人以为能同时设"很简短"和"详细"）。 */
+  .bands{display:flex;gap:6px;flex-wrap:wrap}
+  .bands button{font-size:12px;padding:5px 11px}
+  .bands button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  .bands button.on.bad{background:var(--bad);border-color:var(--bad)}
+  .traitrow{display:grid;grid-template-columns:78px1fr;gap:8px;align-items:start;
+        padding:7px 0;border-bottom:1px dashed var(--line)}
+  .traitrow .dim{font-size:13px;padding-top:5px}
+  .traitrow .eff{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+  .fold{margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .fold>summary{cursor:pointer;padding:8px 12px;background:#f8fafc;font-size:13px;
+        list-style:none;user-select:none}
+  .fold>summary::-webkit-details-marker{display:none}
+  .fold>summary:before{content:"▸ ";color:var(--muted)}
+  .fold[open]>summary:before{content:"▾ "}
+  .fold .inner{padding:8px 12px}
+  /* ---- 填写说明区 ---- */
+  /* 每块一个浅底卡片而不是靠标题分隔：这些说明要读很久，
+     连续十几行 13px 正文贴在一起会让人找不到自己在读哪一条。 */
+  .guideblk{border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+        margin-bottom:10px;background:#fcfdfe}
+  .guideblk h2{font-size:14px;margin:0 0 8px}
+  .guideblk p{margin:5px 0;font-size:13px;line-height:1.75}
+  /* 字段所在页面的角标：说明写在人格预设页，但片段/灯效其实在形象页填，
+     不标出来管理员会在这页找半天。 */
+  .guideblk .where{font-size:12px;font-weight:400;color:var(--muted);margin-left:8px}
+  .guideblk .ex{background:#0f172a;color:#7dd3fc;padding:10px 12px;border-radius:8px;
+        font:12px/1.65 ui-monospace,Consolas,monospace;overflow:auto;margin:6px 0;
+        white-space:pre-wrap}
+  .guideblk .warn{background:#fdf3e3;color:#8a5a00;padding:7px 10px;border-radius:6px;
+        font-size:13px;line-height:1.7}
+  .audit{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+  .audit pre{white-space:pre-wrap;word-break:break-all;background:#f8fafc;padding:6px 8px;
+        border-radius:6px;font-size:12px;margin:4px 0 0}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:420px;max-width:92vw;background:#fff;
+        border-left:1px solid var(--line);box-shadow:-6px 0 24px rgba(15,23,42,.12);
+        overflow:auto;padding:16px;z-index:20}
+  @media(max-width:820px){.g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  /* ---- 预置字段（由厂商预置自动填、默认只读）---- */
+  /* 为什么要视觉上明确"不可写"：这些字段以前是空输入框，管理员只能猜
+     要不要填，猜错就是「配置看起来正常、语音整条链路静默」。灰底 + 角标
+     让"系统已经填好"变成看得见的事实。 */
+  .presetTag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;
+        background:#e8f1fb;color:#1d6fd0;font-size:11px;font-weight:400;line-height:16px;
+        vertical-align:middle}
+  input.presetLock,select.presetLock{background:#f1f5f9;color:#475569;cursor:not-allowed;
+        border-color:#e2e8f0}
+  .presetHint{font-size:12px;color:#64748b;margin-top:4px;line-height:1.6}
+  .presetHint a{color:#1d6fd0;text-decoration:none}
+  .presetHint a:hover{text-decoration:underline}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ============================ 登录 ============================ -->
+  <div v-if="!token" class="card" style="max-width:380px;margin:80px auto">
+    <h2>登录管理后台</h2>
+    <div v-if="err" class="err">{{err}}</div>
+    <label>用户名</label>
+    <input id="lu" v-model="loginForm.username" style="width:100%;margin-bottom:10px" @keyup.enter="doLogin" />
+    <label>密码</label>
+    <input id="lp" v-model="loginForm.password" type="password" style="width:100%;margin-bottom:14px" @keyup.enter="doLogin" />
+    <button id="lb" class="primary" style="width:100%" :disabled="busy" @click="doLogin">登 录</button>
+    <p class="muted" style="margin-top:12px;font-size:12px">
+      首次部署的管理员口令由启动日志给出（形如 <code>ELDER-INITIAL-PASSWORD=…</code>），
+      重启不再显示；也可在部署前用 <code>ELDER_SEED_ADMIN_PASSWORD</code> 指定。登录后请立即修改。
+    </p>
+  </div>
+
+  <!-- ============================ 主体（仅管理员） ============================ -->
+  <!-- 非管理员不走这条分支：见文件末尾的横幅模板。tab 也按 isAdmin 过滤，
+       双保险避免「外壳渲染出来再被 403 弹错误条」的旧体验。 -->
+  <template v-else-if="isAdmin">
+    <header class="bar">
+      <div>
+        <h1>老人陪伴提醒助手 · 管理后台</h1>
+        <div class="muted" style="font-size:12px">
+          业务面由本服务提供 · 语音链路走 xiaozhi-esp32-server
+        </div>
+      </div>
+      <div class="row">
+        <span class="muted" style="font-size:12px">{{user.username}}</span>
+        <button @click="openPassword">修改密码</button>
+        <button @click="logout">退出</button>
+      </div>
+    </header>
+
+    <nav>
+      <button v-for="t in tabs" :key="t.k" :class="{on:tab===t.k}" @click="tab=t.k">{{t.n}}</button>
+    </nav>
+
+    <div v-if="err" class="err">{{err}}</div>
+
+    <!-- ---------------------- 概览 ---------------------- -->
+    <section v-if="tab==='home'">
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi"><div class="n">{{devices.length}}</div><div class="l">设备总数</div></div>
+        <div class="kpi"><div class="n">{{devices.filter(d=>d.online).length}}</div><div class="l">在线设备</div></div>
+        <div class="kpi"><div class="n">{{reminders.length}}</div><div class="l">全平台提醒规则</div></div>
+        <div class="kpi"><div class="n">{{avatars.length}}</div><div class="l">形象数量</div></div>
+      </div>
+      <!-- 快速上手：这份清单只讲**管理员自己**能做的事。
+           为什么不写「怎么加设备」：设备绑定（输入屏幕上的 7 位激活码）在用户端 / 页
+           （家属用自己的账号操作，见 user.html 的设备页）。这里曾写着
+           「在设备页登记设备、点生成激活码」，而那两个入口已经不存在 ——
+           管理员照着做只会白跑一趟，而且与设备页空态那段
+           「这不是故障，设备由家属在 APP 绑定」自相矛盾。
+           2026-10-30 用户端的「按 MAC 登记设备」表单也已删除（与激活码绑定重复，
+           且 MAC 用户拿不到），现在**绑定设备的唯一入口就是激活码**。 -->
+      <div class="card">
+        <h2>快速上手</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">
+          这个后台是<b>平台管理员</b>用的，只负责「配置平台」和「查看运行情况」。
+          <b>设备登记、绑定、添加提醒都由家属在 <code>/</code> 页自己完成</b>，
+          管理员在这里看不到也代不了操作。
+        </p>
+        <ol class="muted" style="margin:0;padding-left:20px;line-height:1.9">
+          <li><b>先看设备接进来了没有。</b>「设备」页基本是只读的：谁接了、什么时候接的、
+              系统版本、token 花了多少，一行就够。家属绑定完成后设备会自动出现在这里，
+              不用管理员登记。<b>唯一的操作是「解绑」</b>——只在家属忘了用户名、
+              无法自行解绑时用，详见设备页底部说明。</li>
+          <li><b>提醒规则不用你建。</b>「提醒」页能看所有用户设的规则和它们的回执
+              （响没响、确认没确认），也能在提醒误报时临时暂停某一条。
+              新增和修改请让家属在 <code>/</code> 操作，他们能在手机上看到自己刚改了什么。</li>
+          <li><b>平台级配置在这里做：</b>「AI 接入」页配 ASR / LLM / TTS，
+              「形象」页配屏幕动画与灯效资源包，「人格预设」页调全平台说话风格。
+              这三项都是<b>所有用户共用</b>的，改动会影响全部设备。</li>
+          <li><b>角色绑定也在 <code>/</code>：</b>哪台设备用哪个人格，
+              由家属在自己的页面选，管理员端不提供这个操作。</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ---------------------- 设备（只读 + 解绑例外） ---------------------- -->
+    <!-- 管理员端只做「看」：谁接了、什么时候接的、硬件型号、系统版本、花了多少
+         token。新增设备在用户端 / 页面（那边能拿到设备的 eFuse MAC 与激活码），
+         管理员在这里既拿不到 MAC 也代不了用户绑定，给一个入口只会让人空跑一趟。
+         **唯一例外是「解绑」**（2026-10-20）：家属忘了用户名 ⇒ 登不进原账户 ⇒
+         点不到用户端的「删除设备」（那要求你是设备主人）⇒ 设备被永久锁在原账户上。
+         这时只能由管理员调 POST /api/devices/{pk}/unbind 清归属（设备行与提醒都保留）。 -->
+    <section v-if="tab==='devices'">
+      <!-- 设备固件 OTA 分发 · **待开发功能**（2026-10-19 用户拍板暂缓，
+           决策记录 D40）。纯静态占位卡片：无表单、无按钮、不引任何 Vue 键
+           —— 放输入能力会让人以为现在就能配，实际保存无效，比没有入口更坏。
+           暂缓原因：后期设备型号会很多，同芯片的设备外围元件可能不同，
+           OTA 策略需按设备类型设计，排期待定。恢复接续点见 D40。 -->
+      <div class="card">
+        <h2>设备固件 OTA 分发 · 待开发功能</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 10px;line-height:1.8">
+          功能规划：在管理后台配置<b>固件版本号</b>与<b>公网 HTTPS 下载地址</b>，
+          保存即生效，无需重启容器；设备下次开机检查更新时获取，
+          版本比较由固件自己做。
+        </p>
+        <p class="muted" style="font-size:12px;margin:0 0 10px;line-height:1.8">
+          当前状态：<b>待开发</b>。暂缓原因：后期设备型号会很多，
+          同芯片的设备外围元件可能不同，OTA 升级策略需按设备类型设计，排期待定。
+        </p>
+        <p class="muted" style="font-size:12px;margin:0;line-height:1.8">
+          说明：该功能上线前，设备开机 OTA 检查的响应不会携带固件更新信息。
+          将来地址必须指向<b>单 app 镜像</b>（xiaozhi.bin，不是 merged-flash.bin），
+          二进制由部署方自行托管。
+        </p>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>已接入设备</h2>
+          <div class="row">
+            <input v-model="devFilter" placeholder="按名称 / 设备标识搜索" />
+            <button @click="loadDevices" :disabled="devBusy">{{devBusy?'刷新中…':'刷新'}}</button>
+          </div>
+        </div>
+        <table v-if="shownDevices.length">
+          <thead><tr>
+            <th>名称</th><th>设备标识</th><th>硬件型号</th><th>类型</th><th>拥有者</th>
+            <th>接入时间</th><th>系统版本</th><th>时区</th><th>状态</th>
+            <th class="num">token 用量</th><th>操作</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="d in shownDevices" :key="d.id">
+              <td>{{d.name}}</td>
+              <td><code>{{d.device_id}}</code></td>
+              <!-- 硬件型号：固件心跳上报的芯片型号（esp_chip_info 探测）。
+                   老固件/存量设备为空串 → 「未知」，下次心跳自动补全。
+                   管理员排障时同样需要（工单里问「这是什么板子」）。 -->
+              <td class="muted">{{d.hardware_model||'未知'}}</td>
+              <td class="muted">{{devType(d)}}</td>
+              <td>{{ownerName(d)}}</td>
+              <td class="muted">{{fmt(d.created_at)}}</td>
+              <td class="muted">{{d.fw_version||'未上报'}}</td>
+              <!-- 设备时区（2026-11-03 用户要求）。管理员排障最常误判的一件事：
+                   「8 点没响」其实响了，只是按**设备所在地**的钟响的 ——
+                   家属在北美说 8 点、设备在拉各斯，那 8 点等于北京时间 15:00。
+                   文案全部来自服务端（short 短版给这一格、hint 整句挂 title），
+                   前端一个字都不拼（网页与 APP 各拼一遍必然漂移）。
+                   ok=false（判不出来）时 short 是空串 → 显示「判不出」并挂原因，
+                   **不标红**：设备在 NAT 后面、刚出厂没联过网都会这样。 -->
+              <td class="muted" style="font-size:12px"
+                  :title="(devTzMap[d.id]||{}).hint||''">
+                <template v-if="devTzMap[d.id] && devTzMap[d.id].short">{{devTzMap[d.id].short}}</template>
+                <template v-else-if="devTzMap[d.id]">判不出</template>
+                <span v-else class="muted">…</span>
+              </td>
+              <td><span class="tag" :class="d.online?'ok':''">{{d.online?'在线':'离线'}}</span></td>
+              <td class="num">
+                <span v-if="devTokens(d.id)">{{devTokens(d.id).toLocaleString()}}</span>
+                <span v-else-if="devUsageBusy" class="muted">…</span>
+                <span v-else class="muted" title="这台设备还没有产生过任何模型调用">0</span>
+              </td>
+              <td class="row">
+                <button @click="openReminders(d)">看提醒</button>
+                <button @click="openStats(d)">看统计</button>
+                <!-- 解绑：只对**有主人**的设备显示 —— 未绑定的设备点它只会拿到
+                     400「该设备当前未绑定任何账户」，那是纯粹的空按钮。 -->
+                <button v-if="d.owner_id" class="danger" @click="unbindDevice(d)">解绑</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else-if="devBusy" class="empty">正在读取设备列表…</div>
+        <div v-else-if="devFilter" class="empty">
+          没有一台设备的名字或标识里有「{{devFilter}}」。<a href="javascript:void(0)" @click="devFilter=''">清空搜索</a>重新看全部。
+        </div>
+        <div v-else class="empty">
+          <p style="margin:0 0 8px"><b>现在还没有任何设备接入平台。</b></p>
+          <p style="margin:0">
+            这不是故障——设备要由家属在自己手机上安装 APP、输入激活码完成绑定后才会出现在这里。
+            平台管理员不负责登记设备。<br>
+            如果你确认家属已经装好 APP 却在这里看不到，请让家属打开 APP 的「我的设备」页，
+            确认设备已联网并完成绑定；仍看不到再提交工单，我们排查服务端日志。
+          </p>
+        </div>
+        <!-- 解绑说明：这是「家属忘记用户名」时的**唯一通道**，必须写清楚代价与后果，
+             否则管理员会以为它等于「删除设备」。 -->
+        <p class="muted" style="font-size:12px;margin:12px 0 0;line-height:1.8">
+          <b>关于「解绑」：</b>家属忘记注册用户名时，他登不进原账户、也点不到用户端的
+          「删除设备」，设备就被永久锁在原账户上 —— <b>解绑是唯一可行的通道</b>。
+          解绑只清掉「这台设备归谁」：<b>提醒、回执、交互记录全部保留</b>；
+          解绑是<b>立即生效</b>的：原账户的访问权马上失效，这台设备从这一刻起不属于任何账户。
+          但设备<b>不会立刻安静下来</b> —— 代次校验只在<b>建立连接时</b>做（deps.py:47 每请求、
+          session.py:241 握手一次），会话循环里没有复检，所以当时 WS 还连着的设备会<b>继续正常对话</b>，
+          直到它自己重连（长连接 + 心跳，可能很久不重连）。而且设备<b>不会自己重新出码</b>：
+          请让家属把设备的电源拔掉、等几秒再插上，重新启动并联网后屏幕上才会显示新的激活码
+          （稍等片刻；超过一分钟仍无码，让家属把电源再拔一次），那时家属可用新账户重新绑定。
+          <!-- 「解绑后设备会没反应」这句**不能写**：它只在设备下次重连时才成立。写了家属会看到
+               设备照旧在播报吃药提醒 ⇒ 怀疑没解绑成功 ⇒ 再点一次解绑（此时后端返 400
+               「该设备当前未绑定任何账户」）⇒ 更困惑 ⇒ 报修。文案必须同时交代：
+               ① 解绑立即生效（归属已清），② 还在说话 ≠ 解绑失败（等它重连才被拒），
+               ③ 直接拔电源重启。若将来会话里加了每轮代次复检，这段可以改回"会没反应"。 -->
+          <!-- 家属侧不要出现「原来的权限失效」这类词：那会让家属反过来担心「我的账号是不是也没了、
+               要不要重新注册」。账号完全不受影响，只是这台设备不再归他 —— 多引这一问比不写更贵。
+               家属侧只留可观测结果：「解绑是立即生效的，这台设备已经不属于任何账户」。
+               另外**不要**写成"数据没了"那类说法：解绑只清 owner_id + 抬 token_epoch，不删行
+               （docs/决策记录.md D44 §4；删行会把老人正在吃的药提醒一起删掉）。
+               数据还在，只是原账户再也看不到这台设备。写成"已清除"会招来无法满足的
+               「帮我恢复数据」请求，也让一些家属在解绑前不敢下手。
+               已知取舍（本轮不处理）：新家庭重新绑定会继承上一家留下的提醒规则，
+               因为那些规则挂在设备上；不要在任何文案里替产品承诺"会清理"。 -->
+          <!-- 为什么不能写「若干秒后自动显码」这种承诺：那个 15 秒是 GUIDE_POLL_MS 的**轮询间隔**，
+               不是「断电到上屏」的时长（后者还含联网 + OTA + 上屏）。取证循环对已绑定设备根本
+               不运行（elder_bind_guide.cc:333-338 收到「已绑定」就 break），所以填具体秒数
+               只会让用户以为失败。真机掐表之前一律写「稍等片刻」。
+               （本注释刻意不复述原句，便于用 grep 验收时返回空。） -->
+          每次解绑都会以 <b>WARNING</b> 级别写入服务端日志（含原归属用户与操作管理员），
+          事后可在日志里追溯。
+        </p>
+      </div>
+    </section>
+
+    <!-- ---------------------- 提醒（只读为主） ---------------------- -->
+    <!-- 管理员在这里是「排障视角」：某台设备该响没响、家属到底确认了没有。
+         新增/编辑提醒是家属在 / 自己做的事，管理员代设反而会让家属
+         在自己手机上看到一个自己没建过的提醒。 -->
+    <section v-if="tab==='reminders'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>提醒规则</h2>
+          <div class="row">
+            <select v-model="remDeviceFilter" @change="onRemDeviceFilter">
+              <option value="">全部设备</option>
+              <option v-for="d in devices" :key="d.id" :value="d.id">{{d.name}}</option>
+            </select>
+            <select v-model="remUserFilter" @change="applyRemFilter">
+              <option value="">全部用户</option>
+              <option v-for="u in ownerOptions" :key="u.id" :value="u.id">{{u.name}}</option>
+            </select>
+            <button @click="loadReminders">刷新</button>
+          </div>
+        </div>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          这里只能查看和临时开关某条规则；<b>新增与修改请让家属在 APP 的「我的提醒」里操作</b>，
+          这样他们能看到自己刚改了什么。
+        </p>
+        <table v-if="shownReminders.length">
+          <thead><tr><th>标题</th><th>类型</th><th title="提醒按设备所在时区的钟点响铃。管理员在别的时区看这一列会差几个小时，不是数据错">时间（设备时区）</th><th>重复</th><th>确认</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in shownReminders" :key="r.id">
+              <td>
+                {{r.title}}
+                <!-- 逐味显示（一条提醒可带多味药）。这里**只读**：管理后台没有
+                     编辑入口，新增/修改一律由家属在 APP 或用户网页端操作。 -->
+                <div class="muted" style="font-size:12px" v-if="medText(r)">{{medText(r)}}</div>
+                <div class="muted" style="font-size:12px">下次：{{fmt(r.next_fire_at)}}</div>
+                <div class="muted" style="font-size:12px">设备：{{deviceName(r.device_id)}}</div>
+                <!-- 这台设备的时区。放在「设备」下一行而不是单独一列：
+                     提醒表的列已经 7 个，再加一列会把「时间」挤到换行。
+                     时区文案由服务端拼（devTzMap[...].short），前端不拼。 -->
+                <div class="muted" style="font-size:12px"
+                     :title="(devTzMap[r.device_id]||{}).hint||''">
+                  时区：{{(devTzMap[r.device_id]||{}).short || ((devTzMap[r.device_id]||{}).hint ? '判不出' : '…')}}
+                </div>
+              </td>
+              <td>{{typeName(r.rtype)}}</td>
+              <td>{{(r.times_of_day||[]).join(' ')}}</td>
+              <td>{{kindName(r)}}</td>
+              <td>{{(r.confirm_methods||[]).join('/')||'—'}}</td>
+              <td>
+                <span class="tag" :class="r.enabled?'ok':''">{{r.enabled?'启用':'暂停'}}</span>
+              </td>
+              <td class="row">
+                <button @click="toggleReminder(r)">{{r.enabled?'暂停':'启用'}}</button>
+                <button @click="openRemindersOf(r)">看回执</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else-if="remBusy" class="empty">正在读取提醒规则…</div>
+        <div v-else-if="remDeviceFilter || remUserFilter" class="empty">
+          当前筛选下没有提醒规则。切换设备或用户再看看。
+        </div>
+        <div v-else class="empty">
+          平台上一条提醒规则都没有。这说明还没有家属设置过服药 / 日程提醒——
+          设备本身不自带提醒，需要家属在 APP 里添加。
+        </div>
+      </div>
+
+      <div class="card" v-if="curDeviceId">
+        <h2>最近回执<span v-if="curDeviceLabel"> · {{curDeviceLabel}}</span></h2>
+        <table v-if="events.length">
+          <thead><tr><th>应触发</th><th>状态</th><th>确认方式</th><th>确认时间</th><th>备注</th></tr></thead>
+          <tbody>
+            <tr v-for="e in events" :key="e.id">
+              <td>{{fmt(e.due_at)}}</td>
+              <td><span class="tag" :class="stateClass(e.state)">{{stateName(e.state)}}</span></td>
+              <td>{{methodName(e.confirm_method)}}</td>
+              <td>{{fmt(e.confirmed_at)}}</td>
+              <td class="muted">{{e.note}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">该设备还没有回执记录（说明它近期没有触发过提醒，或一直没人确认）</div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 形象 ---------------------- -->
+    <section v-if="tab==='avatars'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>形象 / 角色</h2>
+          <button class="primary" @click="editAvatar(null)">新增形象</button>
+        </div>
+        <table v-if="avatars.length">
+          <thead><tr><th>名称</th><th>EAF 资源包</th><th>屏幕</th><th>灯效</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="a in avatars" :key="a.id">
+              <td>{{a.name}}<div class="muted" style="font-size:12px">{{a.description}}</div></td>
+              <td><code>{{a.eaf_pack_name||'—'}}</code></td>
+              <td>{{a.screen_width}}×{{a.screen_height}}</td>
+              <td>{{lightSummary(a)}}</td>
+              <td class="row">
+                <button @click="editAvatar(a)">编辑</button>
+                <button class="danger" @click="removeAvatar(a)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有形象</div>
+      </div>
+
+      <div v-if="aBox" class="mask" @mousedown.self="maskDownAt=Date.now()" @click.self="maskClose('aBox',$event)">
+        <div class="modal">
+          <button class="close" @click="aBox=null">&times;</button>
+          <h2>{{aForm.id?'编辑形象':'新增形象'}}</h2>
+          <!-- 同步时延告知（2026-11-01 用户要求）。
+               为什么必须写在界面上：灯效/形象是**设备侧配置**，只由
+               POST /api/device/sync 下发，而设备空闲时靠 300 秒心跳拉取
+               （schemas.DeviceSyncOut.sync_interval_sec，固件 sync.c 接受
+               60~3600）。设备没有常连控制通道，服务端无法主动推。
+               不写这句话，用户改完灯效看不到反应只会认为「保存没用」。 -->
+          <div class="muted" style="font-size:12px;line-height:1.7;margin:6px 0 0">
+            保存后设备最长约 <b>5 分钟</b>自动获取生效；
+            唤醒设备进入对话可立即生效。
+          </div>
+          <div class="grid g2">
+            <div><label>名称</label><input v-model="aForm.name" style="width:100%" /></div>
+            <div><label>简介</label><input v-model="aForm.description" style="width:100%" /></div>
+          </div>
+          <div style="margin-top:10px">
+            <label>EAF 资源包名</label>
+            <input v-model="aForm.eaf_pack_name" style="width:100%" placeholder="xiaonuan" />
+            <div class="hint" style="font-size:12px;line-height:1.6">
+              ⚠️ 当前固件只把资源包名打一行日志，<b>不会自动下载安装</b>；
+              资源包下载地址、SHA256、屏幕宽高目前也<b>不参与下发</b>。
+            </div>
+          </div>
+          <div class="grid g2" style="margin-top:10px">
+            <div><label>资源包下载地址</label><input v-model="aForm.eaf_pack_url" style="width:100%" /></div>
+            <div><label>SHA256（资源包校验）</label><input v-model="aForm.eaf_pack_sha256" style="width:100%" /></div>
+            <div><label>屏幕宽</label><input v-model.number="aForm.screen_width" type="number" /></div>
+            <div><label>屏幕高</label><input v-model.number="aForm.screen_height" type="number" /></div>
+          </div>
+          <div style="margin-top:10px">
+            <label>音色</label>
+            <div class="muted" style="font-size:12px;line-height:1.6">
+              已移到「人格预设」里设置（音色属于人格，不属于外观）。<br>
+              这里只保留一个兜底值：角色没设音色时才用它。
+            </div>
+          </div>
+          <div style="margin-top:14px">
+            <label>情绪灯效（每个状态一行）</label>
+            <div class="hint" style="font-size:12px;line-height:1.6;margin:4px 0 8px">
+              每个状态选一个<b>效果</b>和一个<b>颜色</b>，两者独立。保存后随心跳下发到设备，
+              最长约 5 分钟生效（重启设备可立即生效）。<br>
+              <b>星光</b>与<b>流水</b>支持「颜色随机」：星光每闪一次换一个色相，流水每个灯位一个色相并整体滚动。
+              常亮 / 呼吸不会随时间变色，所以不提供随机。
+            </div>
+            <table>
+              <thead><tr>
+                <th style="width:130px">状态</th><th style="width:150px">灯效</th>
+                <th style="width:190px">亮度</th><th style="width:130px">间隔</th><th>颜色</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="st in lightStates" :key="st.key">
+                  <td>{{st.label}}
+                    <div class="muted" style="font-size:11px">{{st.desc}}</div></td>
+                  <td>
+                    <select :value="aForm.emotion_lights[st.key].effect"
+                            @change="pickEffect(st.key,$event)" style="width:100%">
+                      <option v-for="e in lightEffects" :key="e.effect" :value="e.effect">{{e.label}}</option>
+                    </select>
+                  </td>
+                  <td>
+                    <input type="range" :min="lightMeta.brightness.min" :max="lightMeta.brightness.max"
+                           :value="aForm.emotion_lights[st.key].brightness" style="width:120px"
+                           @input="setLight(st.key,'brightness',$event.target.value)" />
+                    <span class="muted" style="font-size:12px">{{aForm.emotion_lights[st.key].brightness}}%</span>
+                  </td>
+                  <td>
+                    <template v-if="lightHasInterval(st.key)">
+                      <input type="number" :min="lightMeta.interval_ms.min" :max="lightMeta.interval_ms.max"
+                             step="50" style="width:80px"
+                             :value="aForm.emotion_lights[st.key].interval_ms"
+                             @input="setLight(st.key,'interval_ms',$event.target.value)" />
+                      <span class="muted" style="font-size:12px">ms</span>
+                    </template>
+                    <span v-else class="muted" style="font-size:12px">—</span>
+                  </td>
+                  <td>
+                    <button @click="openLightColor(st.key,$event)" title="点击选择颜色"
+                            style="display:inline-flex;align-items:center;gap:7px;padding:3px 8px">
+                      <span :style="{display:'inline-block',width:'16px',height:'16px',
+                                     borderRadius:'4px',border:'1px solid rgba(0,0,0,.16)',
+                                     background:(aForm.emotion_lights[st.key].effect==='off'
+                                                 ? '#000000' : aForm.emotion_lights[st.key].rgb)}"></span>
+                      <span style="font-size:12px">{{lightColorName(st.key)}}</span>
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <!-- 颜色选择弹窗。
+                 用 position:fixed + 点击坐标，**不用**绝对定位挂在单元格里：
+                 这张表在 .modal 内，modal 有 overflow，绝对定位的浮层会被裁掉
+                 下半截（表现为"点开只有一半色块，下面的点不到"）。 -->
+            <div v-if="lightPick.open" @click="lightPick.open=false"
+                 style="position:fixed;inset:0;z-index:9000"></div>
+            <div v-if="lightPick.open"
+                 :style="{position:'fixed',zIndex:9001,
+                          top:lightPick.top+'px',left:lightPick.left+'px',
+                          background:'var(--panel)',border:'1px solid var(--line)',
+                          borderRadius:'8px',boxShadow:'0 10px 28px rgba(15,23,42,.18)',
+                          padding:'10px',width:'236px'}">
+              <div class="muted" style="font-size:11px;margin-bottom:6px">安全色</div>
+              <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px">
+                <button v-for="c in lightColors" :key="c.id" :title="c.name"
+                        @click="applyLightColor(c.rgb)"
+                        :style="{width:'30px',height:'30px',borderRadius:'6px',padding:0,
+                                 cursor:'pointer',background:c.rgb,
+                                 border:(lightPick.rgb===c.rgb
+                                         ? '2px solid var(--brand)'
+                                         : '1px solid rgba(0,0,0,.14)')}"></button>
+              </div>
+              <template v-if="lightPick.randomAllowed">
+                <div class="muted" style="font-size:11px;margin:9px 0 6px">随机</div>
+                <button @click="applyLightColor(lightRandomRgb)" style="width:100%"
+                        :style="{border:(lightPick.rgb===lightRandomRgb
+                                         ? '2px solid var(--brand)' : '')}">颜色随机</button>
+              </template>
+              <div v-else class="muted" style="font-size:11px;margin-top:9px;line-height:1.5">
+                当前效果不支持随机色 —— 常亮 / 呼吸不会随时间变色，设成随机只会不亮。
+              </div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:16px;justify-content:flex-end">
+            <button @click="aBox=null">取消</button>
+            <button class="primary" @click="saveAvatar">保存</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 人格预设（插在「形象」之后、「AI 接入」之前）===== -->
+    <section v-if="tab==='personas'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>平台人格预设</h2>
+          <span class="row" style="gap:12px;align-items:center">
+            <span class="muted" style="font-size:12px">红线版本 {{presetMeta.guardrail_version||'—'}}</span>
+            <!-- 2026-10-19 用户报「只有一个人格，无法新增多个人格预设」：
+                 此前这里只有「红线版本」一个只读角标，整页没有任何创建入口，
+                 运营想加第二种说话风格时只能改数据库。 -->
+            <button class="primary" @click="openNewPreset">＋ 新增预设</button>
+          </span>
+        </div>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          调整的是<b>全平台共享</b>的这一行。设备不缓存人格，保存即对所有
+          <b>直接绑定本预设</b>的设备生效；已经派生出去的角色是独立副本，不会跟着变。
+        </p>
+        <table v-if="presets.length">
+          <thead><tr><th>名称</th><th>状态</th><th>话多程度</th><th>绑定设备</th>
+            <th>派生角色</th><th>偏离默认</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="p in presets" :key="p.id">
+              <td>{{p.name}}<div class="muted" style="font-size:12px">{{p.description}}</div></td>
+              <td><span class="tag" :class="p.archived?'warn':'ok'">{{p.archived?'已下架':'正常'}}</span></td>
+              <td>{{traitLabel('verbosity', p.traits.verbosity)}}</td>
+              <td>{{p.bound_device_count}} 台</td>
+              <td>{{p.derived_role_count}} 个</td>
+              <td>
+                <span class="tag" :class="p.dirty_fields.length?'warn':'ok'">
+                  {{p.dirty_fields.length?'是':'否'}}</span>
+                <div v-if="p.dirty_fields.length" class="muted" style="font-size:11px">
+                  {{p.dirty_fields.map(f=>dirtyName(f)).join('、')}}</div>
+              </td>
+              <td class="row">
+                <button @click="openPreset(p)">编辑</button>
+                <button @click="resetPreset(p)">恢复默认</button>
+                <button class="danger" @click="archivePreset(p)">下架</button>
+                <button @click="openAudits(p)">审计</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有平台预设</div>
+      </div>
+
+      <!-- 编辑弹窗：5 区（基本信息 / 提示词 / 性格 10 维 / 家属额外要求 / 安全底线） -->
+      <div v-if="pEditBox" class="mask" @mousedown.self="maskDownAt=Date.now()" @click.self="maskClose('pEditBox',$event)">
+        <div class="modal" style="max-width:860px">
+          <button class="close" @click="closePreset">&times;</button>
+          <h2>{{ pEdit.isNew ? '新建平台预设' : '编辑平台预设：' + pEdit.name }}</h2>
+
+          <!-- 同步时延告知（2026-11-01 用户要求）。
+               人格与音色走的是**服务端**：每次会话开始从库里读 role 行，
+               所以改完下次对话就生效，不必等设备心跳。写成两句是为了让
+               运营知道「哪些要等、哪些不用等」—— 只说 5 分钟会让他们
+               以为改人格也要等。 -->
+          <div class="muted" style="font-size:12px;line-height:1.7;margin:6px 0 0">
+            保存后设备最长约 <b>5 分钟</b>自动获取生效；
+            唤醒设备进入对话可立即生效。
+          </div>
+
+          <!-- 新建态不显示「影响 N 台设备」：此刻还没有任何设备绑它。
+               但要把「稍后仍可改」说清楚，否则运营会以为建完就定型了。 -->
+          <div v-if="pEdit.isNew" class="hint" style="margin:6px 0 0">
+            新预设默认与出厂「小智」完全一致（提示词 / 音色 / 性格 10 维），
+            保存后立即可被家属选择；之后随时可以回来改。
+            安全底线由平台统一注入，不随本页调整变化。
+          </div>
+          <div v-else-if="pEdit.bound_device_count>0" class="err"
+               style="background:#fdf3e3;color:var(--warn)">
+            ⚠️ 保存后立即对 <b>{{pEdit.bound_device_count}}</b> 台设备生效（系统不缓存人格）。
+            已派生出去的 {{pEdit.derived_role_count}} 个角色是独立副本，<b>不会</b>跟着变。
+          </div>
+
+          <!-- ① 基本信息 -->
+          <div class="grid g3" style="margin-top:10px">
+            <div><label>名称</label><input v-model="pEdit.name" style="width:100%" /></div>
+            <div><label>音色</label>
+              <select v-model="pEdit.tts_voice" style="width:100%">
+                <option value="">（不指定 · 用 TTS 配置的音色，或厂商默认）</option>
+                <optgroup :label="voiceGroupLabel">
+                  <option v-for="v in ttsVoices" :key="v.id" :value="v.id">
+                    {{v.name}} — {{v.scene}}
+                  </option>
+                </optgroup>
+                <option value="__custom__">✎ 其他（自建服务，手填音色名）</option>
+              </select>
+              <template v-if="pEdit.tts_voice==='__custom__'">
+                <input v-model="pEdit.tts_voice_custom" style="width:100%;margin-top:6px"
+                       :placeholder="customVoicePlaceholder" />
+                <div style="font-size:12px;color:#888;margin-top:4px;line-height:1.6">
+                  {{voiceCatalog.custom_hint}}
+                </div>
+              </template>
+              <div v-else-if="voiceOf(pEdit.tts_voice)" class="hint"
+                   style="margin-top:6px;font-size:12px">
+                <b>{{voiceOf(pEdit.tts_voice).name}}</b>（{{voiceOf(pEdit.tts_voice).gender}}）<br>
+                适合：{{voiceOf(pEdit.tts_voice).scene}}<br>
+                <span style="color:#666">{{voiceOf(pEdit.tts_voice).note}}</span>
+              </div>
+            </div>
+            <div><label>简介（给用户看）</label><input v-model="pEdit.description" style="width:100%" /></div>
+          </div>
+
+          <!-- ② 人格提示词 -->
+          <div style="margin-top:10px">
+            <label>人格提示词（运营/家属特别交代的语气要求）</label>
+            <textarea v-model="pEdit.system_prompt" style="min-height:110px"></textarea>
+            <div class="muted" style="font-size:12px">
+              提示词<b>不含</b>安全底线 —— 红线由平台代码常量在编译时注入，改这里动不了它。
+            </div>
+          </div>
+
+          <!-- ③ 性格 10 维：一律档位单选按钮组，绝不填 0-1 浮点 -->
+          <div style="margin-top:12px">
+            <label>性格 10 维（点档位即可，每格下面是这一档的实际行为）</label>
+            <div v-for="spec in presetMeta.trait_specs||[]" :key="spec.name" class="traitrow">
+              <div class="dim">{{spec.label}}</div>
+              <div>
+                <div class="bands">
+                  <button v-for="o in spec.options" :key="String(o.value)"
+                          :class="{on: isBandOn(spec, o.value)}"
+                          @click="setBand(spec, o.value)">{{o.label}}</button>
+                </div>
+                <div v-if="spec.kind==='multi'" class="muted" style="font-size:11px">
+                  可多选（至少选一项）</div>
+                <div class="eff">{{bandEffect(spec, pEdit.traits[spec.name])}}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ④ 家属额外要求（软约束） -->
+          <div style="margin-top:12px">
+            <label>家属额外要求（平台固定 7 项，勾选制）</label>
+            <div v-for="g in presetMeta.soft_guardrails||[]" :key="g.id"
+                 style="display:flex;gap:6px;align-items:center;font-size:13px;padding:3px 0">
+              <input type="checkbox" :checked="pEdit.guardrails_soft.indexOf(g.id)>=0"
+                     @change="toggleSoft(g.id, $event.target.checked)" />
+              <span>{{g.text}}</span>
+            </div>
+            <div class="muted" style="font-size:12px">
+              只能从平台固定 7 项里勾选，不能自定义文字 —— 自由文本无法校验，
+              且可能与硬红线直接冲突。
+            </div>
+          </div>
+
+          <!-- ⑤ 安全底线：只读、默认折叠（不隐藏的三条理由见 JS 侧注释） -->
+          <details class="fold">
+            <summary>🔒 安全底线（{{(presetMeta.hard_guardrails||[]).length}} 条 · 平台强制 · 不可修改）</summary>
+            <div class="inner">
+              <div v-for="h in pEdit.guardrails_hard||[]" :key="h.id" style="padding:4px 0;font-size:13px">
+                <b>{{h.label}}</b>：{{h.text}}
+              </div>
+              <div class="muted" style="font-size:12px;margin-top:6px">
+                这 5 条是平台的绝对底线，<b>不随运营调整变化</b>，也不在保存范围内。
+                想确认机器人现在到底带没带红线，用下面的「预览」。
+              </div>
+            </div>
+          </details>
+
+          <div class="row" style="margin-top:16px;justify-content:flex-end">
+            <button @click="closePreset">取消</button>
+            <!-- 新建态禁用预览：编译要拿一行**已存在**的库内数据做基底
+                 （/preview 是按 id 取行的），没有 id 就无从编起。
+                 与其给一个必然 404 的按钮，不如直接禁掉并说清原因。 -->
+            <button @click="previewPreset" :disabled="!!pEdit.isNew"
+                    :title="pEdit.isNew
+                      ? '新建态还没有可编译的库内数据，请先保存，之后就能预览'
+                      : '查看保存后机器人真正收到的那一整段文字'">预览编译产物</button>
+            <button class="primary" :disabled="presetBusy" @click="savePreset">
+              {{ pEdit.isNew ? '创建预设' : '保存并立即生效' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 预览层：不落库，只展示编译结果 -->
+      <div v-if="pPreview" class="mask" @mousedown.self="maskDownAt=Date.now()" @click.self="maskClose('pPreview',$event)">
+        <div class="modal">
+          <button class="close" @click="pPreview=null">&times;</button>
+          <h2>预览：编译后的完整 system prompt（未保存）</h2>
+          <p class="muted" style="font-size:12px">
+            这就是保存后机器人真正收到的设定，含安全底线首尾两段。
+            预览<b>不会</b>落库 —— 关掉即丢弃。
+          </p>
+          <textarea :value="pPreview.prompt" readonly
+                    style="min-height:300px;font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
+        </div>
+      </div>
+
+      <!-- 审计抽屉 -->
+      <div v-if="auditBox" class="drawer">
+        <div class="row" style="justify-content:space-between">
+          <h2>操作审计：{{auditBox.name}}</h2>
+          <button @click="auditBox=null">关闭</button>
+        </div>
+        <p class="muted" style="font-size:12px">
+          谁在什么时候改了哪些字段，逐字段 from→to。<b>恢复默认也算变更</b>，所以也在这里。
+        </p>
+        <div v-if="!audits.length" class="empty">还没有审计记录</div>
+        <div v-for="a in audits" :key="a.id" class="audit">
+          <div style="font-size:12px">
+            <b>{{a.admin_username||a.admin_id}}</b> · {{actionName(a.action)}} · {{fmt(a.created_at)}}
+          </div>
+          <div class="muted" style="font-size:12px">
+            变更 {{a.changed_fields.length}} 项 · 红线版本 {{a.guardrail_version}}
+          </div>
+          <div style="font-size:12px;margin-top:2px">
+            <span v-for="f in a.changed_fields" :key="f" class="tag">{{diffName(f)}}</span>
+          </div>
+          <button style="margin-top:4px;font-size:12px" @click="showDiff[a.id]=!showDiff[a.id]">
+            {{showDiff[a.id]?'收起明细':'查看明细'}}</button>
+          <pre v-if="showDiff[a.id]">{{prettyDiff(a)}}</pre>
+        </div>
+      </div>
+
+      <!-- ===== 填写说明（页面下部 · 默认收起）===== -->
+      <!-- 为什么放这里而不是弹窗：填错 JSON 的后果是「保存成功但设备表现变了」，
+           报错还发生在设备端而不是这个页面上。用弹窗的话管理员点「确定」之后
+           手上就没东西可以对照了 —— 放在页面下部，他可以一边填一边往下翻。 -->
+      <details class="fold">
+        <summary>❓ 不知道怎么填？点这里看每个字段的说明和例子</summary>
+        <div class="inner">
+
+          <div class="guideblk">
+            <h2 style="margin-top:4px">系统提示词 / 人格提示词</h2>
+            <p><b>这是干什么的：</b>一句话说清「这个角色该怎么说话」。设备每次回答老人之前，
+              都会先读这段文字。写得越具体，说话风格越稳定。</p>
+            <p><b>可以直接抄的例子：</b></p>
+            <pre class="ex">你叫小智，是给独居老人用的陪伴助手。
+说话像晚辈，语气温和但不幼稚。
+每次回答不超过两句话，老人容易听清。
+不要主动提医学建议；老人问吃药的事就提醒他按 APP 里设好的提醒来。
+老人说「不想活了」这类话时，立刻放慢语念一句「我在这儿，您先歇会儿」，
+然后提示他按桌上的呼叫按钮。</pre>
+            <p><b>建议多长：</b>5～10 句、200 字以内。超过一屏通常没人认真读完，
+              而且每轮对话都要把这段文字发给模型，写太长既费钱又容易被后面的闲聊冲淡。</p>
+            <p><b>留空会怎样：</b>机器人退回平台默认语气（中性、偏短）。
+              不会出错，但「每个角色听起来都一样」。</p>
+            <p class="warn"><b>注意：</b>这里<b>不需要</b>自己写安全底线（不能聊政治、
+              不能给医疗建议之类）。那些是平台强制注入的，你写了也会被忽略。
+              页面上的「安全底线」折叠区可以随时点开看平台到底强制了什么。</p>
+          </div>
+
+          <div class="guideblk">
+            <h2>动画片段映射<span class="where">（在「形象」页新增/编辑形象时填）</span></h2>
+            <p><b>这是干什么的：</b>告诉设备「屏幕上的表情动作叫什么名字」。
+              设备待机时要播 <code>idle</code>，张嘴说话时播 <code>mouth_open</code>，
+              就是靠这张对照表找到对应的动画片段的。</p>
+            <p><b>怎么填：</b>表单左边是「什么时候」（<b>这 9 个词是系统认定的，不能自己编</b>），
+              右边填「播哪个动画」——填你 EAF 资源包里真实存在的片段名。
+              最省事的做法是<b>左右两边填一样的词</b>；留空也会自动用同名片段。</p>
+            <p><b>这 9 个词分别是什么意思：</b>
+              <code>idle</code> 待机 · <code>listening</code> 在听老人说话 ·
+              <code>thinking</code> 正在想 · <code>mouth_open</code> 说话时嘴张大 ·
+              <code>mouth_half</code> 说话时嘴半张（音量小的时候用）·
+              <code>smile</code> 微笑 · <code>blink</code> 眨眼 ·
+              <code>sleepy</code> 打哈欠/困 · <code>alert</code> 警示（提醒吃药没确认时用）。</p>
+            <p class="warn"><b>现状（务必知道）：</b>当前固件<b>还没有消费这张表</b> ——
+              设备上的表情实际走的是内置 emote.json 里的情绪名，不是这里填的片段名。
+              所以现在改这里<b>不会</b>改变设备表情，填错也不会出错。
+              它按最终格式存着，固件支持后自动生效。</p>
+          </div>
+
+          <div class="guideblk">
+            <h2>情绪灯效<span class="where">（在「形象」页新增/编辑形象时填）</span></h2>
+            <p><b>这是干什么的：</b>设备底部那圈灯的颜色。老人说话时亮蓝色、
+              提醒吃药没确认时闪红色，就是靠这张表。</p>
+            <p><b>怎么填：</b>每个状态一行，三件事 ——
+              ① 从预置里挑一种灯效（选「自定义」则保留当前颜色不动）；
+              ② 拖亮度滑杆，1%～100%；
+              ③ 只有呼吸 / 闪烁 / 星光这三种才有「间隔」，填毫秒，200～5000。
+              常亮和关闭没有间隔，那一格会显示 <code>—</code>。</p>
+            <p><b>有哪 7 个状态：</b>待机 / 聆听中 / 说话中 / 开心 / 难过 / 生气 / 提醒警示。
+              「提醒警示」就是吃药提醒响铃时那一下，<b>建议用最醒目的颜色</b>。</p>
+            <p><b>灯效怎么选：</b>呼吸最柔和，适合日常；常亮最安静，适合不想被灯打扰；
+              闪烁<b>只用在需要立刻注意到的情况</b>，长时间闪会让人烦躁；
+              星光是一颗颗点亮的，适合夜里。</p>
+            <p class="warn"><b>现状（务必知道）：</b>当前固件<b>还没有消费这份配置</b>
+              —— 服务端也还没把它下发给设备。所以现在改这里<b>不会</b>改变设备上的灯色。
+              配置按最终格式存着，固件支持后自动生效。</p>
+          </div>
+
+          <div class="guideblk">
+            <h2>TTS 音色<span class="where">（已移到「人格预设」）</span></h2>
+            <p><b>为什么搬走了：</b>音色属于「人格」，不属于「外观」。
+              同一个形象配不同角色，本来就该能说不同声音；以前放在形象里，
+              等于逼人「换声音必须换形象」。</p>
+            <p><b>现在去哪设：</b>管理端在「人格预设」，用户端在「我的角色」——
+              每个角色有自己的音色下拉框。</p>
+            <p><b>怎么选：</b><b>从下拉框里选，不要手打。</b>
+              每一项后面都写了「适合什么场景」：陪伴聊天优先挑温和中年女声；
+              提醒播报挑清晰、语速稳的。</p>
+            <p><b>唯一的例外：</b>如果你用的是<b>自己搭建的语音服务</b>
+              （不是本平台预置的厂商），才需要选最后一项
+              「✎ 其他（自建服务，手填音色名）」，然后填那个服务认识的音色名。
+              选了那一项但没填名字，系统会拦下来不让保存。</p>
+            <p><b>形象里还留着一个兜底值：</b>角色没设音色时才用它，
+              界面上已不再提供编辑入口 —— 同一件事在两个页面都能改，
+              必然出现「改了这个没生效」。</p>
+          </div>
+
+          <div class="guideblk">
+            <h2>性格 10 维（人格预设专用）</h2>
+            <p><b>这一项不用填 JSON，也不用填数字</b>——每一维都是一组按钮，点一下选中即可。
+              点完按钮，下面那行灰字就是这一档的实际表现，看一眼就知道选对没有。</p>
+            <p>十维合起来决定「话多不多、幽默不幽默、称呼老人还是叫名字」这类整体风格。
+              <b>建议只调和你有明显想法的维度</b>，其余保持默认——
+              十维全拧到极端，角色反而会显得别扭。</p>
+            <p><b>能不能填 0.6 这种小数？</b>不能，也不该填。这里的选项是产品档位
+              不是数学数值，填下去你自己也判断不了它意味着什么。</p>
+          </div>
+
+          <div class="guideblk">
+            <h2>改完怎么验证</h2>
+            <p>人格预设页面里点「<b>预览编译产物</b>」，会显示保存后设备真正收到的那一整段文字。
+              <b>这个预览不会保存</b>，关掉就没了 —— 它就是给你在按下保存前做最后确认用的。</p>
+            <p>每次改动都会自动记进「审计」，谁在什么时候把哪一项从什么改成什么，
+              都可以回查。误操作可以用「恢复默认」退回出厂设置
+              （注意：已经派生给用户的角色是独立副本，不会跟着变）。</p>
+          </div>
+
+        </div>
+      </details>
+    </section>
+
+    <!-- ---------------------- AI 接入 -------------------- -->
+    <section v-if="tab==='providers'">
+      <!-- 服务就绪度：回答「现在能不能说话」，而不是让人自己数配置行 -->
+      <div class="card" :style="readiness && readiness.missing_critical.length
+                ? 'border-color:#f3c7c7' : ''">
+        <div class="row" style="justify-content:space-between">
+          <h2>服务就绪度</h2>
+          <button @click="loadReadiness" :disabled="readyBusy">{{readyBusy?'检查中…':'重新检查'}}</button>
+        </div>
+
+        <div v-if="!readiness" class="empty">正在读取配置状态…</div>
+
+        <template v-else>
+          <div v-if="readiness.missing_critical.length" class="hint"
+               style="border-color:#f3c7c7;background:#fdf3f3">
+            <b>当前还不能提供完整的语音陪聊服务。</b>
+            缺少 <b>{{readiness.missing_critical.map(labelOfUsage).join('、')}}</b>
+            —— 设备能连上、能心跳，但老人说的话不会被理解，回答也念不出来。
+            请先补齐下面标红的几项。
+          </div>
+          <div v-else class="hint" style="border-color:#bfe3c0;background:#f4fbf4">
+            <b>语音链路已就绪。</b>下面绿色几项已配置并会实际生效；
+            灰色项未配置不影响说话（详见各自说明）。
+          </div>
+
+          <table style="margin-top:10px">
+            <thead><tr><th>用途</th><th>是否关键</th><th>状态</th><th>当前生效</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr v-for="u in readiness.usages" :key="u.usage">
+                <td>{{u.label}}<br><small style="color:#888">{{u.usage}}</small></td>
+                <td><span class="tag" :class="u.critical?'':'ok'">{{u.critical?'缺了不能说话':'缺了降级'}}</span></td>
+                <td>
+                  <span class="tag" :class="u.configured?'ok':(u.critical?'':'ok')">
+                    {{u.configured?'已配置':'未配置'}}
+                  </span>
+                </td>
+                <td v-if="u.resolved">
+                  {{u.resolved.name}}
+                  <span class="tag">{{u.resolved.kind}}</span>
+                  <span v-if="u.resolved.fallback" class="tag" title="没命中首选类型，用的是候选链里的兜底项">兜底</span>
+                </td>
+                <td v-else style="color:#888">—</td>
+                <td style="max-width:520px;font-size:13px;line-height:1.7">
+                  {{u.hint || '已配置，当前生效。'}}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="hint" style="margin-top:12px">
+            <b>关于「默认值」：本项目不内置任何云端模型凭据。</b><br>
+            语音识别 / 语音合成 / 大模型三类<b>必须配置</b>，否则设备只是「能连上不能说话」——
+            这是刻意设计的：密钥不写进代码或镜像，就不会被别人连同镜像一起拿走。
+            选型与免费档对照见 <code>docs/免费语音服务商选型.md</code>。<br>
+            <b>端点检测（VAD）不用配</b>：设备端 esp-sr 已承担断句，断网也生效，
+            服务端这一项仅在你自建服务端 VAD 时才需要填。
+          </div>
+        </template>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>AI 平台接入</h2>
+          <div class="row">
+            <button @click="exportXiaozhi">导出小智配置</button>
+            <button class="primary" @click="editProvider(null)">新增</button>
+          </div>
+        </div>
+        <table v-if="providers.length">
+          <thead><tr><th>名称</th><th>能力</th><th>平台</th><th>模型</th><th>优先级</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="p in providers" :key="p.id">
+              <td>{{p.name}}</td>
+              <td><span class="tag">{{p.kind}}</span></td>
+              <td>{{p.provider}}</td>
+              <td>{{p.model||'—'}}</td>
+              <td>{{p.priority}}</td>
+              <td><span class="tag" :class="p.enabled?'ok':''">{{p.enabled?'启用':'停用'}}</span></td>
+              <td class="row">
+                <button @click="editProvider(p)">编辑</button>
+                <button class="danger" @click="removeProvider(p)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有配置任何 AI 平台</div>
+      </div>
+
+      <div v-if="pBox" class="mask" @mousedown.self="maskDownAt=Date.now()" @click.self="maskClose('pBox',$event)">
+        <div class="modal">
+          <button class="close" @click="pBox=null">&times;</button>
+          <h2>{{pForm.id?'编辑 AI 配置':'新增 AI 配置'}}</h2>
+          <div class="grid g2">
+            <div><label>名称</label><input v-model="pForm.name" style="width:100%" placeholder="主力大模型" /></div>
+            <div><label>能力</label>
+              <select v-model="pForm.kind" style="width:100%"
+                      @change="onKindChange">
+                <option value="asr">语音识别 ASR</option>
+                <option value="tts">语音合成 TTS</option>
+                <option value="vad">端点检测 VAD</option>
+                <option value="llm">大模型 LLM（默认/兜底）</option>
+                <option value="llm_main">大模型·主对话（大参数）</option>
+                <option value="llm_light">小模型·识别与执行（小参数）</option>
+                <option value="embedding">向量模型 Embedding</option>
+                <option value="rerank">重排模型 Rerank</option>
+                <option value="vision">视觉理解 Vision（预留）</option>
+              </select></div>
+            <div><label>平台</label>
+              <select v-model="pForm.provider" style="width:100%"
+                      @change="onProviderChange">
+                <!-- TTS 时厂商下拉来自服务端预置（三家协议不同，字段差异大） -->
+                <template v-if="pForm.kind==='tts'">
+                  <option v-for="v in ttsVendors" :key="v.value" :value="v.value">{{v.label}}</option>
+                  <option value="__other__">其他 / 自建服务（OpenAI 兼容）</option>
+                </template>
+                <!-- 非 TTS：下拉与预填全部来自服务端预置表（provider_presets）。
+                     ⚠️ 不能在这里硬编码厂商名 —— 预置表是「厂商→endpoint/模型/免费口径」
+                     的唯一真源，前端再抄一份就会漂移（改了一处忘了另一处）。
+                     下面三行自部署服务不在预置表里（没有统一 endpoint 口径），故显式保留。 -->
+                <template v-else>
+                  <option v-for="p in providerPresets" :key="p.value" :value="p.value">{{p.label}}</option>
+                  <option value="volcengine">火山方舟（OpenAI 兼容）</option>
+                  <option value="ollama">Ollama（自部署）</option>
+                  <option value="dify">Dify</option>
+                  <option value="xinference">Xinference（自部署）</option>
+                </template>
+              </select></div>
+            <div v-if="pForm.kind==='tts' && vendorInfo" class="hint"
+                 style="grid-column:1/-1;border-color:#cfe0f7;background:#f4f8fd">
+              <div style="margin-bottom:4px"><b>{{vendorInfo.label}}</b></div>
+              <div style="font-size:13px;line-height:1.7">
+                <div><b>费用口径：</b>{{vendorInfo.free_tier}}</div>
+                <div v-if="vendorInfo.needs_key"><b>密钥怎么填：</b>{{vendorInfo.key_hint}}</div>
+                <div v-else><b>密钥：</b>不需要填，直接保存即可。</div>
+                <div v-if="vendorInfo.notes" style="color:#8a5a00;margin-top:4px">{{vendorInfo.notes}}</div>
+              </div>
+            </div>
+            <div v-if="pForm.kind!=='tts' && providerPreset" class="hint"
+                 style="grid-column:1/-1;border-color:#cfe0f7;background:#f4f8fd">
+              <div style="margin-bottom:4px"><b>{{providerPreset.label}}</b></div>
+              <div style="font-size:13px;line-height:1.7">
+                <div><b>免费口径：</b>{{providerPreset.free_tier}}</div>
+                <div v-if="providerPreset.needs_key"><b>密钥怎么填：</b>{{providerPreset.key_hint}}</div>
+                <div v-else><b>密钥：</b>不需要填，直接保存即可。</div>
+                <div v-if="providerPreset.notes" style="color:#8a5a00;margin-top:4px">{{providerPreset.notes}}</div>
+              </div>
+            </div>
+            <div v-if="pForm.kind==='tts' && !edgeAvailable" class="hint"
+                 style="grid-column:1/-1;border-color:#f3c7c7;background:#fdf3f3">
+              <b>本机缺少 Edge TTS 运行依赖。</b>
+              服务端需要 <code>edge-tts</code>（合成）与 <code>av</code>（mp3 解码）两个包。
+              执行 <code>pip install edge-tts av</code> 后重启服务即可；
+              或改选阿里云百炼 / 火山引擎（只需网络，无需这两个依赖）。
+            </div>
+            <div v-if="pForm.kind==='tts'">
+              <label>音色</label>
+              <select v-model="pForm.params_text_voice" style="width:100%">
+                <option value="">（不指定 · 走角色的音色回落链）</option>
+                <optgroup label="── 预置音色 ──">
+                  <option v-for="v in vendorVoices" :key="v.id" :value="v.id">
+                    {{v.name}} — {{v.scene}}
+                  </option>
+                </optgroup>
+                <option value="__custom__">✎ 其他（自建服务，手填音色名）</option>
+              </select>
+              <template v-if="pForm.params_text_voice==='__custom__'">
+                <input v-model="pForm.tts_voice_custom" style="width:100%;margin-top:6px"
+                       placeholder="填该服务认识的音色名" />
+              </template>
+            </div>
+            <!-- 模型：预置厂商给了值就只读灰显；该厂商没有「模型名」这个概念
+                 （腾讯云 TTS 的 ModelType 恒为 1）就整栏隐藏并说明，不要用一个
+                 空输入框把人骗去瞎填。 -->
+            <div v-if="!modelHidden"><label>模型<span v-if="modelFromPreset"
+                 class="presetTag">预设</span></label>
+              <input v-model="pForm.model" style="width:100%"
+                     :disabled="modelLocked"
+                     :class="{'presetLock':modelLocked}" />
+              <!-- 非 TTS 的模型栏不再锁（见 modelLocked 的注释），这里只提示
+                   「值是预置填的」，并把该厂商哪个模型能调工具指向 notes。 -->
+              <div v-if="modelFromPreset" class="presetHint">
+                {{ modelLocked
+                   ? '已按厂商预设填好。'
+                   : '已按厂商预设填好，可直接改成该厂商的其它模型名。' }}
+                <a v-if="modelLocked" href="#" @click.prevent="unlockPreset('model')">改成自定义</a>
+              </div>
+            </div>
+            <div v-else class="presetHint" style="align-self:end;padding-bottom:6px">
+              <b>模型：</b>该厂商没有「模型名」这一项，无需填写。
+            </div>
+            <div v-if="showEndpoint"><label>接口地址<span v-if="endpointFromPreset"
+                 class="presetTag">预设</span></label>
+              <input v-model="pForm.endpoint" style="width:100%"
+                     :disabled="endpointLocked"
+                     :class="{'presetLock':endpointLocked}" />
+              <!-- 预设厂商：地址是官方固定域名，填错了整条链路就静默
+                   （2026-10-21 事故：只填密钥没填地址，TTS 一路报错） -->
+              <div v-if="endpointFromPreset" class="presetHint">
+                已自动使用厂商官方地址{{ endpointLocked ? '，无需修改' : '' }}。
+                <a v-if="endpointLocked" href="#" @click.prevent="unlockPreset('endpoint')">改成自定义地址</a>
+                <span v-else>私有化/代理场景才需要改，否则请保持默认。</span>
+              </div>
+              <!-- 本地自建服务：地址仍然可编辑（Docker 不同网络命名空间时要改成
+                   宿主地址），但「填到 /v1 这一级」的通用提示对它完全不适用，
+                   所以两套提示按 localService 切换，不混排。 -->
+              <div v-else-if="localService" style="font-size:12px;color:#888;margin-top:4px">
+                默认 <code>{{localService.endpoint}}</code>（与助手同机部署）。
+                若模型不在同一个 Docker 网络里，改成宿主地址（如
+                <code>http://10.2.0.16:8080</code>）。不懂就保持默认。
+              </div>
+              <!-- 这条提示对所有 kind 都给：endpoint 填错是本项目反复踩的坑，且
+                   LLM 侧更隐蔽 —— 少写 /v1 有时拿到的是 HTML 首页而不是报错 -->
+              <div v-else style="font-size:12px;color:#888;margin-top:4px">
+                填到 <code>/v1</code> 这一级（如 <code>https://…/compatible-mode/v1</code>），
+                不要填官网首页，也不要把整条接口地址（如 <code>…/chat/completions</code>）粘进来。
+              </div>
+            </div>
+            <!-- ⚠️ 标签必须是**静态字面量**，不许写成 {{apiKeyLabel}} 这类插值。
+                 原因（2026-10-18 线上事故，用户截图里的 function () { [native code] }）：
+                 Vue 3 会把 methods 里每个方法 bind(publicThis)，而 bound 函数的
+                 toString() 在所有引擎上都恰好是 "function () { [native code] }"。
+                 一旦谁把标签用的标识符从 computed 挪进 methods，这个标签就会显示成
+                 那串乱码 —— 它长得像「代码泄露」，管理员不知道该不该继续填。
+                 真正的守门测试是 tools/smoke_frontend_hygiene.py（静态扫描：
+                 任何被插值的裸标识符都不许是 methods 里的方法）。 -->
+            <div v-if="showApiKey"><label for="pApiKey">API Key</label>
+              <input id="pApiKey" v-model="pForm.api_key" type="password" style="width:100%" />
+              <div style="font-size:12px;color:#888;margin-top:4px">{{apiKeyHint}}</div>
+            </div>
+            <div><label>优先级（越小越优先）</label><input v-model.number="pForm.priority" type="number" /></div>
+            <div><label>启用</label>
+              <select v-model="pForm.enabled" style="width:100%">
+                <option :value="true">启用</option><option :value="false">停用</option>
+              </select></div>
+            <div v-if="!apiStyleHidden"><label>厂商 API 风格<span v-if="apiStyleFromPreset"
+                 class="presetTag">预设</span></label>
+              <select v-model="pForm.api_style" style="width:100%"
+                      :disabled="apiStyleLocked"
+                      :class="{'presetLock':apiStyleLocked}"
+                      @change="onApiStyleChange">
+                <option value="">OpenAI 兼容（默认）</option>
+                <option value="openai_compatible">OpenAI 兼容</option>
+                <option value="openai">OpenAI 官方</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="aliyun">阿里云百炼</option>
+                <option value="volcengine">火山方舟</option>
+                <option value="ollama">Ollama（本地）</option>
+                <option value="xinference">Xinference（本地）</option>
+                <option value="custom">自定义</option>
+                <!-- 本机自建服务：路径与鉴权都与 OpenAI 兼容不同，选中即用
+                     （endpoint 自动补、API Key 隐藏）。默认值口径来自服务端
+                     local_services，不在这里硬编码地址。 -->
+                <option value="local_asr">本地 ASR（FunASR/SenseVoice，无需密钥）</option>
+                <option value="local_embed">本地向量化（FastEmbed/bge，无需密钥）</option>
+              </select></div>
+            <div v-else class="presetHint" style="align-self:end;padding-bottom:6px">
+              <b>厂商 API 风格：</b>由平台预置决定（该厂商用私有协议签名，
+              不在 OpenAI 兼容之列），无需也无法填写。
+            </div>
+            <div><label>超时（秒）</label><input v-model.number="pForm.timeout_sec" type="number" min="1" max="600" /></div>
+            <div><label>失败重试次数</label><input v-model.number="pForm.max_retries" type="number" min="0" max="5" /></div>
+            <div><label>上下文上限 token（0=不限）</label><input v-model.number="pForm.context_window" type="number" min="0" /></div>
+            <div><label>支持流式</label>
+              <select v-model="pForm.supports_stream" style="width:100%">
+                <option :value="false">否</option><option :value="true">是</option>
+              </select></div>
+          </div>
+          <div style="margin-top:10px">
+            <label>附加参数 JSON（温度 temperature、max_tokens 等）</label>
+            <textarea v-model="paramsText" style="min-height:70px"></textarea>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <label style="margin:0">试一下（按用途真发一次请求）</label>
+            <select v-model="testUsage" style="width:auto">
+              <option value="chat">chat 正式对话</option>
+              <option value="light">light 轻量任务</option>
+              <option value="embed">embed 向量化</option>
+              <option value="rerank">rerank 重排</option>
+            </select>
+            <button style="width:auto;padding:6px 14px" @click="testModel()"
+                    :disabled="pForm.kind==='tts' || pForm.kind==='asr'"
+                    :title="(pForm.kind==='tts'||pForm.kind==='asr') ? '语音请用下面的「真实测试」' : ''">测试连接（文本类）</button>
+            <!-- 语音必须**真打一次**：/api/providers/test 不覆盖 asr/tts，
+                 走它只会得到「请先创建角色」这种完全误导的文案 -->
+            <button v-if="pForm.kind==='tts' || pForm.kind==='asr'"
+                    style="width:auto;padding:6px 14px" class="primary"
+                    @click="testVoice()">
+              真实测试（{{pForm.kind==='tts'?'会真合成一句中文':'只校验配置链路'}}）
+            </button>
+            <button style="width:auto;padding:6px 14px" @click="resolveUsage()">解析这条用途落到谁</button>
+          </div>
+          <div v-if="testResult" style="margin-top:8px;font-size:12px;line-height:1.6">
+            <div :style="{color:testResult.ok?'#1a7f37':'#b42318'}">
+              {{ testResult.ok ? '调用成功' : '调用失败' }}
+              <span v-if="testResult.error_code">（{{testResult.error_code}}）</span>
+              <span v-if="testResult.model">· {{testResult.model}} · {{testResult.elapsed_ms}}ms</span>
+              <span v-if="testResult.audio_bytes">· 合成 {{testResult.audio_bytes}} 字节
+                ≈ {{(testResult.duration_ms/1000).toFixed(2)}} 秒语音</span>
+            </div>
+            <pre style="white-space:pre-wrap;word-break:break-all;margin:4px 0 0">{{ testResult.ok ? (testResult.text || testResult.detail || JSON.stringify(testResult.vectors || testResult.scores)) : testResult.message }}</pre>
+            <div v-if="(testResult.attempts||[]).length" style="color:#666">
+              尝试记录：{{ testResult.attempts.map(a=>a.name+'('+a.kind+'/'+(a.ok?'成功':a.error_code)+')').join(' → ') }}
+            </div>
+          </div>
+          <div class="row" style="margin-top:16px;justify-content:flex-end">
+            <button @click="pBox=null">取消</button>
+            <button class="primary" @click="saveProvider">保存</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 统计 ---------------------- -->
+    <section v-if="tab==='stats'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>交互统计</h2>
+          <select v-model="curDeviceId">
+            <option v-for="d in devices" :key="d.id" :value="d.id">{{d.name}}</option>
+          </select>
+        </div>
+        <div v-if="stat" class="grid g4">
+          <div class="kpi"><div class="n">{{stat.today_total}}</div><div class="l">今日交互次数</div></div>
+          <div class="kpi"><div class="n">{{stat.today_dialog}}</div><div class="l">今日对话轮次</div></div>
+          <div class="kpi"><div class="n">{{stat.today_confirm}}</div><div class="l">今日按时确认</div></div>
+          <div class="kpi"><div class="n" :style="{color:stat.missed_today?'var(--bad)':'var(--ok)'}">{{stat.missed_today}}</div><div class="l">今日超时未确认</div></div>
+        </div>
+        <div v-if="stat" style="margin-top:14px">
+          <div class="muted" style="font-size:12px;margin-bottom:4px">近 {{stat.series.length}} 天交互次数</div>
+          <div class="bars">
+            <div v-for="(p,i) in stat.series" :key="p.date" class="col">
+              <div class="track">
+                <div class="b" :style="{height:barPct(p.total,stat.series,'total')+'%'}"
+                     :title="p.date+' 共 '+p.total+' 次'"></div>
+              </div>
+              <div class="x">{{dayLabel(stat.series,i)}}</div>
+            </div>
+          </div>
+        </div>
+        <div v-else class="empty">选择设备后查看统计</div>
+      </div>
+    </section>
+
+
+    <!-- ---------------------- token 用量（全平台，仅管理员） ---------------------- -->
+    <section v-if="tab==='usage'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>token 用量</h2>
+          <div class="row">
+            <select v-model="usageFilter" @change="loadUsage">
+              <option value="">全部用途</option>
+              <option value="chat">对话模型</option>
+              <option value="light">轻量任务模型（记忆抽取等）</option>
+              <option value="embed">向量化模型</option>
+              <option value="rerank">重排模型</option>
+              <option value="asr">语音识别</option>
+              <option value="tts">语音合成</option>
+            </select>
+            <button @click="loadUsage">刷新</button>
+          </div>
+        </div>
+        <div v-if="usageSummary" class="grid g4">
+          <div class="kpi"><div class="n">{{usageSummary.calls}}</div><div class="l">总调用次数</div></div>
+          <div class="kpi"><div class="n">{{usageSummary.total_tokens}}</div><div class="l">总 tokens</div></div>
+          <div class="kpi">
+            <div class="n" :style="{color:usageSummary.failed_calls?'var(--bad)':'var(--ok)'}">
+              {{usageSummary.failed_calls}}</div>
+            <div class="l">失败次数</div>
+          </div>
+          <div class="kpi">
+            <div class="n" style="font-size:18px">
+              {{usageSummary.prompt_tokens}} / {{usageSummary.completion_tokens}}</div>
+            <div class="l">输入 / 输出 tokens</div>
+          </div>
+        </div>
+        <div v-else class="empty">暂无用量数据</div>
+      </div>
+
+      <div class="card" v-if="usageSummary && Object.keys(usageSummary.by_usage||{}).length">
+        <h2>按模型类别分布</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">
+          语音识别 / 语音合成按次计费、不按 token 计，它们的 tokens 恒为 0，
+          看「调用次数」那一列。
+        </p>
+        <table>
+          <thead><tr><th>模型类别</th><th class="num">调用次数</th><th class="num">tokens</th></tr></thead>
+          <tbody>
+            <tr v-for="(v,k) in usageSummary.by_usage" :key="k">
+              <td>{{usageKind(k)}}</td>
+              <td class="num">{{(usageSummary.by_usage_calls||{})[k]||0}}</td>
+              <td class="num">{{v}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" v-if="usageSummary && (usageSummary.by_day||[]).length">
+        <h2>近 {{usageSummary.by_day.length}} 天 tokens</h2>
+        <div class="bars">
+          <div v-for="(p,i) in usageSummary.by_day" :key="p.date" class="col">
+            <div class="track">
+              <div class="b" :style="{height:barPct(p.total_tokens,usageSummary.by_day,'total_tokens')+'%'}"
+                   :title="p.date+' 共 '+p.total_tokens+' tokens'"></div>
+            </div>
+            <div class="x">{{dayLabel(usageSummary.by_day,i)}}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>最近调用流水</h2>
+        <table v-if="usageRows.length">
+          <thead><tr><th>时间</th><th>来源</th><th>模型类别</th><th>设备</th><th>具体模型</th>
+            <th class="num">tokens</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr v-for="r in usageRows" :key="r.id">
+              <td class="muted">{{fmt(r.created_at)}}</td>
+              <td>{{r.source||'—'}}</td>
+              <td><span class="tag">{{r.kind_label || usageKind(r.usage)}}</span></td>
+              <td class="num">{{r.device_id||'—'}}</td>
+              <!-- 管理端保留具体模型：排查"这笔钱花在哪家哪版"必须看得到。
+                   用户端不显示这一列（那里只显示类别）。 -->
+              <td>{{r.provider_name||'—'}}<div class="muted" style="font-size:12px">{{r.model}}</div></td>
+              <td class="num">{{r.total_tokens}}</td>
+              <td><span class="tag" :class="r.ok?'ok':'bad'">{{r.ok?'成功':'失败'}}</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">暂无调用记录</div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 邮件配置（仅管理员） ---------------------- -->
+    <!-- 后端：GET/PATCH /api/admin/mail/smtp + POST /api/admin/mail/test。
+         字段与校验规则以 schemas.SmtpConfigIn 为准，端口 1~65535、from_addr/notify_to
+         必须是合法邮箱格式，不合法由后端返 422。 -->
+    <section v-if="tab==='mail'">
+      <!-- smtpForm 在首次 GET 返回前是 null（watcher 是异步的，切换 tab 时
+           这一帧已经渲染出来了）。不套这层 v-if，v-model 会去读 null.host 直接抛错。 -->
+      <div class="card" v-if="smtpForm">
+        <div class="row" style="justify-content:space-between">
+          <h2>SMTP 配置</h2>
+          <div class="row">
+            <span class="tag" :class="smtp.enabled?'ok':'dim'">{{smtp.enabled?'已启用':'未启用'}}</span>
+            <button @click="loadSmtp">刷新</button>
+          </div>
+        </div>
+        <p class="muted" style="font-size:12px;margin:0 0 12px;line-height:1.8">
+          配好后「邮箱找回密码」与工单通知才能发信。<b>未启用时平台不会发信</b>，
+          用户点「找回密码」会收到 503「平台尚未配置可用的邮件服务」。
+          配置有误的概率很高，<b>请务必点下方「发送测试邮件」当场确认</b>，
+          不要靠等用户投诉才发现连不上。
+        </p>
+
+        <div class="grid g2">
+          <div>
+            <label>SMTP 服务器地址</label>
+            <input v-model="smtpForm.host" style="width:100%" placeholder="smtp.qq.com" />
+            <div class="muted" style="font-size:12px;margin-top:3px">
+              邮箱服务商提供的 SMTP 主机名，不含协议前缀与路径。
+            </div>
+          </div>
+          <div>
+            <label>端口</label>
+            <input v-model.number="smtpForm.port" type="number" min="1" max="65535" style="width:100%" />
+            <div class="muted" style="font-size:12px;margin-top:3px">
+              <b>465</b> = 直连 SSL（勾「使用 SSL」）；<b>587</b> = 明文连接后握手升级（勾「使用 STARTTLS」）。
+              两者与下面的加密方式必须配套。
+            </div>
+          </div>
+          <div>
+            <label>账号</label>
+            <input v-model="smtpForm.username" style="width:100%" placeholder="you@qq.com" />
+            <div class="muted" style="font-size:12px;margin-top:3px">登录 SMTP 用的用户名，通常就是邮箱地址。</div>
+          </div>
+          <div>
+            <label>密码 / 授权码</label>
+            <input v-model="smtpForm.password" type="password" style="width:100%"
+                   :placeholder="smtp.has_password?'已配置（留空表示不修改）':'尚未配置'" />
+            <div class="muted" style="font-size:12px;margin-top:3px">
+              这里要填的是邮箱服务商的<b>授权码</b>，不是登录邮箱的密码。
+              出于安全考虑系统不回显明文，只显示掩码；<b>留空保存表示不修改</b>，
+              想清空需先在数据库侧处理。当前状态：{{smtp.has_password?'已配置':'未配置'}}
+            </div>
+          </div>
+          <div>
+            <label>发件邮箱</label>
+            <input v-model="smtpForm.from_addr" style="width:100%" placeholder="you@qq.com" />
+            <div class="muted" style="font-size:12px;margin-top:3px">对外显示的发信地址，需是合法邮箱格式。</div>
+          </div>
+          <div>
+            <label>发件人名称</label>
+            <input v-model="smtpForm.from_name" style="width:100%" placeholder="老人陪伴提醒助手" />
+            <div class="muted" style="font-size:12px;margin-top:3px">收件人看到的发件人显示名，可留空。</div>
+          </div>
+          <div>
+            <label>工单通知收件人</label>
+            <input v-model="smtpForm.notify_to" style="width:100%" placeholder="you@qq.com" />
+            <div class="muted" style="font-size:12px;margin-top:3px">
+              留空则依次回落到「发件邮箱」→「账号」。测试邮件默认发到这个地址。
+            </div>
+          </div>
+          <div>
+            <label>连接加密方式（两者互斥，只能选一个）</label>
+            <div class="row" style="margin-top:2px">
+              <label style="display:flex;align-items:center;gap:5px;margin:0;font-size:13px;color:var(--text)">
+                <input type="checkbox" :checked="smtpForm.use_ssl"
+                       @change="smtpForm.use_ssl=$event.target.checked; if(smtpForm.use_ssl) smtpForm.use_tls=false" />
+                使用 SSL（465）
+              </label>
+              <label style="display:flex;align-items:center;gap:5px;margin:0;font-size:13px;color:var(--text)">
+                <input type="checkbox" :checked="smtpForm.use_tls"
+                       @change="smtpForm.use_tls=$event.target.checked; if(smtpForm.use_tls) smtpForm.use_ssl=false" />
+                使用 STARTTLS（587）
+              </label>
+            </div>
+            <div class="muted" style="font-size:12px;margin-top:3px">
+              两者都开时后端以 SSL 优先（已经是SSL 连接，再套一层没意义），
+              所以界面上做成互斥，避免配出「两个都勾」这种读不通的组合。
+              两个都不勾 = 明文连接，仅建议本机自测时用。
+            </div>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:8px">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:var(--text)">
+            <input type="checkbox" v-model="smtpForm.enabled" />
+            启用 SMTP（不勾选则平台不发信）
+          </label>
+        </div>
+
+        <div class="row" style="margin-top:14px">
+          <button class="primary" :disabled="smtpBusy || !smtpChanged" @click="saveSmtp">保存配置</button>
+          <button @click="loadSmtp">放弃修改</button>
+          <span v-if="smtpMsg" class="muted" style="font-size:13px;color:var(--ok)">{{smtpMsg}}</span>
+        </div>
+        <div v-if="smtpErr" class="err" style="margin-top:10px">{{smtpErr}}</div>
+      </div>
+      <div class="card" v-else-if="smtpErr">
+        <div class="err" style="margin:0">{{smtpErr}}</div>
+        <div class="row" style="margin-top:10px"><button @click="loadSmtp">重试</button></div>
+      </div>
+
+      <div class="card" v-if="smtpForm">
+        <h2>发送测试邮件</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 10px;line-height:1.8">
+          直接用当前<strong>已保存</strong>的配置发一封真实邮件，不会使用上面未保存的输入。
+          失败时会把原因原样带回（连不上 / 鉴权失败 / 发件人被拒）。
+        </p>
+        <div class="row">
+          <input v-model="testTo" style="width:260px" placeholder="留空则发给上面的通知收件人" />
+          <button :disabled="testBusy" @click="sendTestMail">发送测试邮件</button>
+          <button :disabled="testBusy" @click="testTo='';mailTestResult=null">清空</button>
+        </div>
+        <div v-if="mailTestResult" class="card" style="margin:12px 0 0;background:#f8fafc">
+          <div>
+            <span class="tag" :class="mailTestResult.ok?'ok':'bad'">{{mailTestResult.ok?'发送成功':'发送失败'}}</span>
+            <span v-if="mailTestResult.fake" class="tag warn" style="margin-left:6px">伪装发信（未真正投递）</span>
+          </div>
+          <div style="margin-top:6px;font-size:13px">{{mailTestResult.message}}</div>
+          <div v-if="mailTestResult.to" class="muted" style="font-size:12px;margin-top:4px">收件人：{{mailTestResult.to}}</div>
+          <div v-if="mailTestResult.error" class="muted" style="font-size:12px;margin-top:4px;word-break:break-all">
+            失败原因：{{mailTestResult.error}}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 修改密码弹窗 ---------------------- -->
+    <!-- POST /api/auth/password：原密码错->400「原密码不正确」（刻意不用 401，
+         否则会被统一请求层当成登录态失效踢回登录页），新密码不足 6 位->422。
+         校验规则与 / 端完全一致，避免两个入口给出不同的报错。 -->
+    <div v-if="pwBox" class="mask" @click.self="pwBox=false">
+      <div class="modal" style="max-width:520px">
+        <button class="close" @click="pwBox=false">&times;</button>
+        <h2>修改密码</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          当前账号：<code>{{user.username}}</code>
+        </p>
+        <div v-if="pwErr" class="err">{{pwErr}}</div>
+        <div v-if="pwMsg" class="muted" style="color:var(--ok);font-size:13px;margin-bottom:10px">{{pwMsg}}</div>
+        <div><label>当前密码</label>
+          <input id="mpwOld" v-model="pwForm.old_password" type="password" style="width:100%" /></div>
+        <div style="margin-top:10px"><label>新密码（至少 6 位）</label>
+          <input id="mpwNew" v-model="pwForm.new_password" type="password" style="width:100%" /></div>
+        <div style="margin-top:10px"><label>确认新密码</label>
+          <input id="mpwNew2" v-model="pwForm.new_password2" type="password" style="width:100%" /></div>
+        <div class="row" style="margin-top:16px;justify-content:flex-end">
+          <button @click="pwBox=false">关闭</button>
+          <button class="primary" :disabled="pwBusy" @click="changePassword">修改密码</button>
+        </div>
+        <p class="muted" style="font-size:12px;margin:12px 0 0;line-height:1.7">
+          下次登录请使用新密码。本平台密码为加盐哈希存储，服务端无法找回，
+          忘记了只能走「邮箱找回密码」或用 <code>ELDER_RESET_ADMIN_PASSWORD</code> 重置。
+        </p>
+      </div>
+    </div>
+  </template>
+
+  <!-- ============================ 非管理员提示 ============================ -->
+  <!-- 已登录但不是管理员：醒目横幅 + 跳转 /，不渲染任何管理 tab。
+       旧行为是把 tab 外壳渲染出来、点哪个都弹 403 错误条——既吓到人，
+       也等于告诉每个用户「管理功能有哪些」。 -->
+  <template v-else>
+    <header class="bar">
+      <div>
+        <h1>老人陪伴提醒助手 · 管理后台</h1>
+        <div class="muted" style="font-size:12px">业务面由本服务提供 · 语音链路走 xiaozhi-esp32-server</div>
+      </div>
+      <div class="row">
+        <span class="muted" style="font-size:12px">{{user.username}}</span>
+        <button @click="logout">退出</button>
+      </div>
+    </header>
+    <div class="card" style="max-width:680px;margin:40px auto;border-color:#f3c7c7">
+      <h2 style="color:var(--bad)">这是管理后台，仅平台管理员可用</h2>
+      <p style="font-size:14px;line-height:1.9;margin:0 0 6px">
+        您当前登录的账号（<b>{{user.username}}</b>）没有管理员权限。
+        设备登记授权、人格预设运营、AI 接入等管理功能仅对平台管理员开放。
+      </p>
+      <p style="font-size:14px;line-height:1.9;margin:0 0 16px">
+        您的个人界面在 <code>/</code>：可以在那里绑定设备（输入设备屏幕上的 7 位激活码）、设置提醒、
+        管理记忆与人格、查看用量统计。
+      </p>
+      <div class="row">
+        <a href="/" class="primary" style="background:var(--brand);border-color:var(--brand);color:#fff;
+           border-radius:6px;padding:6px 14px;font-size:13px;text-decoration:none">前往我的界面 /</a>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script>
+const { createApp } = Vue;
+
+createApp({
+  data(){
+    return {
+      token: localStorage.getItem('elder_token') || '',
+      user: JSON.parse(localStorage.getItem('elder_user') || '{}'),
+      tab: 'home',
+      tabs: [
+        {k:'home',n:'概览'},{k:'devices',n:'设备'},{k:'reminders',n:'提醒'},
+        {k:'avatars',n:'形象'},{k:'personas',n:'人格预设'},
+        {k:'providers',n:'AI 接入'},{k:'stats',n:'统计'},
+        {k:'usage',n:'token 用量'},{k:'mail',n:'邮件配置'}
+      ],
+      err: '', busy: false,
+      loginForm: { username:'', password:'' },
+      devices: [], avatars: [], providers: [], reminders: [], events: [],
+      curDeviceId: null, stat: null,
+      // ---- token 用量（全平台，仅管理员）----
+      usageSummary: null, usageRows: [], usageFilter: '',
+      // 设备页的只读态：搜索框 + 每台设备的 token 用量。
+      // 用量按设备逐台取（见 loadDeviceTokens 的注释），故与 devices 分开存。
+      devFilter: '', devBusy: false, devUsageBusy: false, devTokensById: {},
+      // 每台设备按哪个时区（GET /api/devices/{pk}/timezone），按设备 id 缓存。
+      // 缺键 = 还没查到 / 查失败（那一格显示「…」或「判不出」）。
+      // 与 devTokensById 同样按设备逐台取，理由见 loadDevTzAll 的注释。
+      devTzMap: {},
+      ownerNames: {},
+      // 提醒页筛选（管理员跨用户排查用）。remDeviceFilter 传后端过滤，
+      // remUserFilter 是前端过滤 —— 后端 reminders 列表不返回 creator 的用户名，
+      // 只能在已知 owner 里筛，见 ownerName 的注释。
+      remDeviceFilter: '', remUserFilter: '', remBusy: false,
+      aBox: null, aForm: null,
+      // 灯效编辑器的元数据，全部由 GET /api/avatars/light-presets 下发。
+      // 不在前端硬编码状态/动效/色板清单：加一种灯效只改后端，三端自动都有。
+      // lightColors = 安全色板（不含"随机"），lightRandom* = "颜色随机"的
+      // 哨兵值与**支持随机的动效**（后端说了算，前端不自己判断）。
+      lightStates: [], lightEffects: [], lightColors: [],
+      lightRandomRgb: '#000000', lightRandomEffects: [],
+      // 颜色弹窗状态：open + 目标是哪个状态 + 当前值 + 视口坐标。
+      lightPick: {open:false, key:'', rgb:'', top:0, left:0, randomAllowed:false},
+      lightMeta: {brightness:{min:1,max:100}, interval_ms:{min:200,max:5000}},
+      pBox: null, pForm: null, paramsText:'',
+      // 预置字段的「手动解锁」状态。默认全 false = 全走厂商预设（只读灰显）。
+      // 只存**前端意图**，不入库：后端保存时仍以表单里的值为准。
+      presetOverride: { endpoint:false, model:false, api_style:false },
+      maskDownAt: 0,  // 遮罩 mousedown 时间戳，maskClose 用它区分「短点击」与「拖拽选中」
+      // 打开 AI 配置弹窗那一刻的表单快照（editProvider 赋值）。
+      // 用途：testVoice 要能识别「表单有未保存改动」，因为测试读的是数据库里
+      // 已保存的配置，表单里没保存的内容服务端一概看不见。
+      pFormSnapshot: null,
+      testUsage: 'chat', testResult: null,
+      // ---- 人格预设运营后台 ----
+      presets: [], presetMeta: {trait_specs:[], soft_guardrails:[],
+        hard_guardrails:[], guardrail_version:'', defaults:{}},
+      // 音色目录由服务端给出（GET /api/providers/catalog）。为什么不在前端硬编码：
+      // 出厂默认音色以服务端 app/voice/catalog.py 为单一真源，前端再抄一份必然
+      // 出现「下拉框里有的音色，恢复默认后却是另一个」。
+      voiceCatalog: {voices:[], allow_custom:true, custom_hint:'', custom_mismatch_hint:''},
+      // 当前生效 TTS 厂商的音色清单（GET /api/providers/voice-options）。
+      // 与上面的 voiceCatalog.voices 是**两件事**：那份是 Edge 全量目录，
+      // 这份是"这台部署现在真能用"的那几家之一。见 ttsVoices 的注释。
+      activeVoices: [], activeVoiceVendor: '', activeVoiceDefault: '',
+      // TTS 厂商预置（也来自 /api/providers/catalog）。
+      // ⚠️ 必须服务端下发：三家要填的字段差别太大（火山是 AK:SK 两段、
+      // Edge 完全不用填），硬编码在前端等于把「每家要什么」抄成第二份真源。
+      ttsVendors: [], voicesByVendor: {}, edgeAvailable: true,
+      // 「厂商 API 风格」能存进库的取值集合（服务端 API_STYLES 的下发）。
+      // 供应商级风格（tencent / edge）不在其中 —— 它们只用于调用层分派。
+      apiStyleValues: [],
+      // 非 TTS 厂商预置（同一接口的 provider_presets 字段）。
+      // 与 ttsVendors 同理走服务端下发，理由同上：厂商→endpoint/模型/免费口径
+      // 只有 provider_presets.py 一份真源。字段缺失时回落成空数组（见装载处）。
+      providerPresets: [],
+      // 本地自建服务默认值（同一接口的 local_services 字段，api_style ->
+      // {kind, provider, endpoint, model, label}）。前端「选中即用」的自动填表
+      // 全部读它，不硬编码地址 —— 单一真源在 model_catalog.LOCAL_SERVICE_DEFAULTS。
+      localServices: {},
+      // 就绪度面板数据（GET /api/providers/readiness）
+      readiness: null, readyBusy:false,
+      pEditBox: false, pEdit: null, presetBusy:false,
+      pPreview: null, auditBox:null, audits: [], showDiff:{},
+      // ---- 账号安全（修改密码）----
+      pwBox: false, pwBusy: false, pwErr: '', pwMsg: '',
+      pwForm: {old_password:'', new_password:'', new_password2:''},
+      // ---- 邮件配置（SMTP）----
+      // smtp 是服务端返回的只读快照（password 是掩码），smtpForm 是可编辑副本。
+      // 两者分开的原因：GET 回来的 password 是掩码，直接双向绑定会把掩码当密码存回去。
+      smtp: {has_password:false, updated_at:null},
+      smtpForm: null, smtpLoaded: false,
+      smtpBusy: false, smtpErr: '', smtpMsg: '',
+      testTo: '', testBusy: false, mailTestResult: null,  // ⚠️ 不许改名回 testResult：AI 配置弹窗已占用同名键，data() 里同名会静默覆盖（smoke_frontend_hygiene L3 守着）
+    };
+  },
+  computed:{
+    // 音色下拉的数据源：**优先用当前生效厂商的清单**，拿不到才退回 Edge 全量。
+    //
+    // 为什么必须这样：voiceCatalog.voices 是 Edge 的 11 个音色（VOICE_CATALOG），
+    // 与"这台部署实际在用哪家 TTS"无关。腾讯云只认整数 ID、火山只认
+    // BV001_streaming，拿 Edge 的名字去选，后端 _shape_ok_voice() 会静默置空 ——
+    // 管理员以为换成功了，老人听到的还是默认音色。生产上角色表存着
+    // zh-CN-XiaoxiaoNeural 而 TTS 走腾讯云，就是这个坑。
+    ttsVoices(){
+      if (this.activeVoices && this.activeVoices.length) return this.activeVoices;
+      return this.voiceCatalog.voices || [];
+    },
+    // 下拉里那个 optgroup 的标题：告诉管理员"这是哪家厂商的音色"。
+    voiceGroupLabel(){
+      return this.activeVoiceVendor
+        ? ('── ' + this.activeVoiceVendor + ' 的音色 ──')
+        : '── 预置音色（Edge TTS 在线可用）──';
+    },
+    customVoicePlaceholder(){
+      return '例：cosyvoice-zh-female、GPT_SoVITS 角色名…';
+    },
+    // 是否管理员。user 来自 localStorage 的 elder_user（登录时由 doLogin 写入）。
+    // 两个入口（/ 与 /admin）共用这套登录态：普通用户在 / 登录后打开 /admin，
+    // 这里就是 false —— 看到横幅、看不到任何管理 tab，而不是又弹一次登录框。
+    isAdmin(){ return !!(this.user && this.user.is_admin); },
+    // 设备页列表：按搜索框过滤。**纯前端**过滤，不重新打接口 ——
+    // 搜索是管理员「在这几十台里找那一台」的操作，回一次网络会让打字卡顿。
+    shownDevices(){
+      const q = (this.devFilter||'').trim().toLowerCase();
+      if (!q) return this.devices;
+      return this.devices.filter(d =>
+        String(d.name||'').toLowerCase().indexOf(q) >= 0 ||
+        String(d.device_id||'').toLowerCase().indexOf(q) >= 0);
+    },
+    // 提醒页的「按用户筛」。**只能筛出 owner 已知的那些**：
+    // /api/reminders 不返回 creator 的用户名，而平台也没有「列出所有用户」的
+    // 接口，所以未绑定设备的规则在这份用户名表里查不到 —— 这类规则归到
+    //「未绑定用户」选项下，而不是让管理员以为筛漏了。
+    ownerOptions(){
+      const seen = {};
+      (this.reminders||[]).forEach(r => {
+        const d = this.devices.filter(x => x.id === r.device_id)[0];
+        if (!d || !d.owner_id) return;
+        seen[d.owner_id] = this.ownerName(d);
+      });
+      return Object.keys(seen).map(id => ({id: Number(id), name: seen[id]}));
+    },
+    shownReminders(){
+      const byUser = this.remUserFilter;
+      if (!byUser) return this.reminders;
+      const uid = Number(byUser);
+      return (this.reminders||[]).filter(r => {
+        const d = this.devices.filter(x => x.id === r.device_id)[0];
+        return !!d && d.owner_id === uid;
+      });
+    },
+    curDeviceLabel(){
+      const d = this.devices.filter(x => x.id === this.curDeviceId)[0];
+      return d ? d.name : '';
+    },
+    // 表单是否有改动。**故意不把 password 算进去**：输入框留空本来就代表
+    // 「不修改」，若把它算进来，管理员每次进来都会看到一个可点的「保存配置」，
+    // 点下去才发现其实什么都没改。真正的变更判定交给 saveSmtp 里的比对。
+    smtpChanged(){
+      if (!this.smtpLoaded || !this.smtpForm) return false;
+      const a = this.smtpForm, b = this.smtp || {};
+      const norm = v => (v === null || v === undefined) ? '' : String(v);
+      return ['host','port','username','use_tls','use_ssl','from_addr',
+              'from_name','notify_to','enabled']
+        .some(k => norm(a[k]) !== norm(b[k]));
+    },
+    // API Key 输入框下方的帮助文字。**标签本身是模板里的静态字面量**（见模板注释），
+    // 这里只负责「这家要填的 key 长什么样」—— 分成三族是因为填错的代价不同：
+    // 火山系要 AK:SK 两段（填成单段会鉴权失败且报错指向不明确），OpenAI 兼容都是
+    // 单段（填两段反而连不上），本地服务压根不需要（留空即可）。
+    apiKeyHint(){
+      const f = this.pForm || {};
+      if (this.localService) return '本地服务没有密钥这一说 —— 选中直接保存即可。';
+      if (f.kind === 'tts'){
+        return (this.vendorInfo && this.vendorInfo.key_hint) || '（OpenAI 兼容服务只填一段 key）';
+      }
+      // 火山系（方舟 / 语音）要的是 AK:SK 两段；provider 与 api_style 两条路都判，
+      // 因为方舟既可以配在非 TTS 行（api_style=volcengine）也可能是 TTS 行。
+      if (f.provider === 'volcengine' || f.api_style === 'volcengine'){
+        return '火山方舟要填 API 密钥：AK:SK 两段（Access Key 与 Secret Key 用英文冒号相连），从火山方舟控制台「API 密钥」页面复制。';
+      }
+      return '填该平台颁发的一段 API Key（OpenAI 兼容服务均为单段）。本地服务（如 Ollama）不需要密钥，可留空。';
+    },
+    // ============ 派生量：必须留在 computed，禁止挪进 methods ============
+    // 2026-10-25 线上事故（用户报「所有接入类型都填不了模型名」）
+    //
+    // 这一组（vendorInfo / providerPreset / activePreset / presetModelDefault /
+    // modelHidden / modelFromPreset / modelLocked / endpointFromPreset /
+    // endpointLocked / apiStyle* / localService / showEndpoint / showApiKey /
+    // vendorVoices）曾被整段写在 methods 里，而模板是**当值**用的：
+    //
+    //     v-if="!modelHidden"        :disabled="modelLocked"
+    //     v-if="showApiKey"          v-if="!apiStyleHidden"
+    //
+    // Vue 3 里方法不带括号就是函数对象，恒为真。于是：
+    //   v-if="!modelHidden"  ->  !函数 -> 永远 false -> 模型栏永不渲染，
+    //                            永远走「该厂商没有模型名」那个分支，
+    //                            **任何厂商、任何能力都填不了模型名**；
+    //   v-if="!apiStyleHidden" -> 永远 false -> 「厂商 API 风格」栏永远隐藏；
+    //   apiKeyHint 里 `if (this.localService)` -> 函数恒真 -> 永远显示
+    //                            「本地服务没有密钥这一说」。
+    //
+    // 为什么现有的门禁没抓到：tools/smoke_frontend_hygiene.py 的 L1 只扫
+    // {{ }} 插值，L2 只查标识符有没有定义（它们确实有，只是定义在 methods）。
+    // 现在 L1 已扩展到 v-if / v-else-if / v-show / v-model / :prop 的值位，
+    // 再犯会直接红。
+    //
+    // 判断标准：**模板里当值用 -> computed；只有事件处理器才进 methods**。
+    // ====================================================================
+    // ---- TTS 厂商联动 ----
+    // 三个派生量都来自 pForm，所以用 computed 而不是 data —— data 里的副本
+    // 会在「改了厂商没同步」时静默出错，而这类错误表现为「音色是上一家的」。
+    vendorInfo(){
+      if (!this.pForm || this.pForm.kind!=='tts') return null;
+      return this.ttsVendors.find(v=>v.value===this.pForm.provider) || null;
+    },
+    // 非 TTS 的对应物。与 vendorInfo 严格互斥（一个认 tts，一个认 !tts），
+    // 这样 onProviderChange 可以靠「先看哪个非空」来分派，不用再判 kind。
+    providerPreset(){
+      if (!this.pForm || this.pForm.kind==='tts') return null;
+      return this.providerPresets.find(p=>p.value===this.pForm.provider) || null;
+    },
+    vendorVoices(){
+      if (!this.pForm) return [];
+      const map = this.voicesByVendor || {};
+      return map[this.pForm.provider] || [];
+    },
+    // ---- 预置字段锁定（2026-10-21 用户反馈：明明只要填密钥，却要填一堆）----
+    // 统一取「当前厂商的预置」：TTS 走 vendorInfo，其余走 providerPreset。
+    // 两者严格互斥，锁定判据只认这一个入口 —— 否则会出现「地址灰了、风格没灰」
+    // 这种半锁状态，比全不锁更让人困惑。
+    activePreset(){
+      return this.vendorInfo || this.providerPreset;
+    },
+    // 预置给这条配置指定的模型名（非 TTS 是 models[kind]，没有该 kind 就是空）
+    presetModelDefault(){
+      const p = this.activePreset;
+      if (!p) return '';
+      if (this.pForm.kind === 'tts') return p.model || '';
+      return (p.models || {})[this.pForm.kind] || '';
+    },
+    // TTS 预置里 model 为空 = 该厂商**没有「模型名」这个概念**
+    // （腾讯云 TTS 的 ModelType 恒为 1、Edge 根本没有模型参数）⇒ 整栏隐藏。
+    // 留一个空输入框只会让人以为漏填了什么。
+    modelHidden(){
+      const v = this.vendorInfo;
+      return !!(v && !v.model);
+    },
+    // 地址来自官方预置（自建服务与「其他/自建」不算：它们的地址本来就要改）
+    endpointFromPreset(){
+      const p = this.activePreset;
+      if (!p || !p.endpoint) return false;
+      if (this.pForm.provider === '__other__') return false;
+      if (this.localService) return false;
+      return true;
+    },
+    endpointLocked(){
+      return this.endpointFromPreset && !this.presetOverride.endpoint;
+    },
+    modelFromPreset(){
+      return !this.modelHidden && !!this.presetModelDefault;
+    },
+    // 模型栏**只对 TTS 上锁**，非 TTS 一律可编辑。
+    //
+    // 2026-10-24 用户反馈「服务端智谱的配置项不能填写模型名称，无法指定
+    // 使用 glm-4-flash-250414」—— 就是这一行造成的：智谱预置把
+    // llm_light 填成 glm-4-flash 并禁用输入框，只留一个 12px 的
+    // 「改成自定义」链接，正常人找不到，于是「想填模型名」变成了死路。
+    //
+    // 为什么两族的待遇必须不同：
+    //   * TTS：腾讯云 ModelType 恒为 1、Edge 根本没有模型参数，这一栏填错
+    //     的表现是「没声音」，且从报错里看不出是模型名的锅 ⇒ 继续锁。
+    //   * LLM/Embedding/Rerank：模型名迭代极快（glm-4-flash →
+    //     glm-4-flash-250414 只隔几个月），锁死等于让管理员永远用不上
+    //     新模型。预置的职责是「把默认值填好 + 在 notes 里说清哪个能调
+    //     工具」，不是「禁止修改」—— 填错的代价由预置说明承担，
+    //     不该由一个禁用输入框承担。
+    modelLocked(){
+      if (!this.pForm || this.pForm.kind === 'tts') {
+        return this.modelFromPreset && !this.presetOverride.model;
+      }
+      return false;
+    },
+    apiStyleFromPreset(){
+      return this.apiStyleStorable;
+    },
+    // 预置里的 api_style 是否**能存进库**。
+    // 腾讯云 / Edge 的 api_style 是「供应商级」的（tencent / edge），只用于
+    // ``asr_tts._tts_dispatch_style`` 分派，不在 API_STYLES 白名单里 ——
+    // 写进那一栏保存会被 ProviderIn 的校验器直接 500。取值集合从服务端下发。
+    apiStyleStorable(){
+      const p = this.activePreset;
+      if (!p || !p.api_style) return false;
+      return (this.apiStyleValues || []).includes(p.api_style);
+    },
+    // 供应商级协议（腾讯云 TC3 签名 / Edge 内置桥）：这一栏没有可选项，
+    // 与其留一个写着「OpenAI 兼容」却实际走 TC3 的下拉（那是**谎报**，
+    // 排查时最费时间），不如整行换成一句说明。
+    apiStyleHidden(){
+      const p = this.activePreset;
+      return !!(p && p.api_style && !this.apiStyleStorable);
+    },
+    // 风格是**派生量**，不是选择题：腾讯云配 openai_compatible 只会得到
+    // 「填对了 endpoint 却报格式不对」。所以预置给了就锁死。
+    apiStyleLocked(){
+      return this.apiStyleFromPreset && !this.presetOverride.api_style;
+    },
+    // 本地自建服务（本地 ASR / 本地向量化）：按当前 api_style 取服务端下发的
+    // 默认值。**非空即代表"这条配置是本地服务"**——API Key 隐藏、接口地址提示
+    // 切换、平台下拉联动都靠它判，判据统一在这一处。
+    localService(){
+      const s = (this.pForm && this.pForm.api_style) || '';
+      return (this.localServices || {})[s] || null;
+    },
+    // Edge 没有 endpoint、没有 key —— 显示这两个输入框只会让人瞎填
+    showEndpoint(){
+      if (!this.pForm || this.pForm.kind!=='tts') return true;
+      if (this.pForm.provider==='edge') return false;
+      if (this.pForm.provider==='__other__') return true;
+      return !!(this.vendorInfo && this.vendorInfo.endpoint);
+    },
+    showApiKey(){
+      // 本地服务（FunASR / FastEmbed）没有密钥：显示输入框只会让人瞎填，
+      // 而填了还会被后端清掉（providers 路由的归一化），不如干脆隐藏。
+      if (this.localService) return false;
+      if (!this.pForm || this.pForm.kind!=='tts') return true;
+      if (this.pForm.provider==='edge') return false;
+      if (this.pForm.provider==='__other__') return true;
+      return !!(this.vendorInfo && this.vendorInfo.needs_key);
+    },
+  },
+  methods:{
+    // 统一的网络层：**硬超时 + 幂等重试 + 人话错误**（与用户端 user.html 同一套）。
+    //
+    // fetch 默认**永不超时**：弱网或连接被中间设备静默丢弃时请求会一直挂着，
+    // 页面就永远停在加载态，用户看到的是"打不开"，服务端连一条日志都没有。
+    // 只重试 GET —— POST 有真实副作用（改配置、删数据），重试等于重复执行。
+    async api(path, opt){
+      const o = opt || {};
+      const method = String(o.method || 'GET').toUpperCase();
+      const tries = (method === 'GET' || method === 'HEAD') ? 2 : 1;
+      let lastErr = null;
+      for (let attempt = 0; attempt < tries; attempt++){
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 20000);
+        try{
+          const res = await fetch(path, Object.assign({}, o, {
+            signal: ac.signal,
+            headers: Object.assign(
+              {'Content-Type':'application/json'},
+              this.token ? {Authorization:'Bearer '+this.token} : {},
+              o.headers || {}
+            )
+          }));
+          if (res.status === 401){ this.token=''; localStorage.removeItem('elder_token'); return null; }
+          const text = await res.text();
+          let data = null;
+          try { data = text ? JSON.parse(text) : null; } catch(e){ data = text; }
+          if (!res.ok){
+            const err = new Error(this.errText(data, res.status));
+            err.network = false;
+            throw err;
+          }
+          return data;
+        }catch(e){
+          if (e && e.network === false) throw e;
+          lastErr = e;
+          if (attempt + 1 < tries){ await new Promise(r => setTimeout(r, 600)); continue; }
+        }finally{ clearTimeout(timer); }
+      }
+      throw new Error(this.netErrText(lastErr));
+    },
+    // 浏览器/运行时的网络异常 → 用户看得懂的一句话。
+    // 原来直接把 e.message 抛出去，运营看到的就是英文 `Failed to fetch`。
+    netErrText(e){
+      const name = (e && e.name) || '';
+      const msg = (e && e.message) || '';
+      if (name === 'AbortError') return '请求超时（20 秒无响应），请检查网络后重试';
+      if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(msg))
+        return '网络连接中断，请检查网络后重试';
+      return msg || '网络异常，请稍后重试';
+    },
+    // 把后端的 detail 变成**人能读的一句话**。
+    //
+    // ⚠️ 为什么必须处理"detail 不是字符串"的三种形态（这三种在本仓都真实存在）：
+    //   ① detail 是字符串 —— 我们自己抛的 403/400/404（绝大多数）；
+    //   ② detail 是**数组** —— FastAPI 的 422 请求体校验失败，固定结构
+    //      `[{loc:[...], msg, type}, ...]`。直接 new Error(array) 会得到
+    //      一串毫无意义的字符串拼接，运营完全看不懂自己提交错了什么；
+    //   ③ detail 是对象 —— 历史上存在过的形态（如 archive 的引用清单）。
+    // 直接 `data.detail || ...` 只处理了第 ① 种，另两种都会渲染成
+    // [object Object] —— 那等于"报错信息等于没有"。
+    errText(data, status){
+      const d = data && data.detail;
+      if (typeof d === 'string' && d) return d;
+      if (Array.isArray(d)){
+        return d.map(it => {
+          const loc = Array.isArray(it && it.loc) ? it.loc.join('.') : '';
+          return (loc ? loc + '：' : '') + ((it && it.msg) || JSON.stringify(it));
+        }).join('；');
+      }
+      if (d && typeof d === 'object'){
+        try { return JSON.stringify(d); } catch(e){ /* 落到下面 */ }
+      }
+      return 'HTTP ' + status;
+    },
+    async doLogin(){
+      this.busy = true; this.err = '';
+      try{
+        // 登录不走 api()：那条封装把 401 当成"令牌失效回登录态"，
+        // 而登录接口的 401 恰恰是"用户名或密码错"。但超时与错误翻译
+        // 必须和 api() 一致，否则运营看到的是英文 Failed to fetch。
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 20000);
+        let r;
+        try{
+          r = await fetch('/api/auth/login', {
+            method:'POST',
+            signal: ac.signal,
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify(this.loginForm)
+          });
+        }finally{ clearTimeout(timer); }
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || '登录失败');
+        this.token = d.access_token;
+        this.user = {username:d.username, id:d.user_id, is_admin:d.is_admin};
+        localStorage.setItem('elder_token', this.token);
+        localStorage.setItem('elder_user', JSON.stringify(this.user));
+        await this.loadAll();
+      }catch(e){ this.err = this.netErrText(e); }
+      finally{ this.busy = false; }
+    },
+    logout(){ this.token=''; localStorage.removeItem('elder_token'); },
+    async loadAll(){
+      await Promise.all([this.loadDevices(), this.loadAvatars(), this.loadProviders(),
+                       this.loadVoiceCatalog(), this.loadLightMeta()]);
+      // 提醒页默认展示**全部设备**的规则（管理员排障的视角），不是 curDeviceId 那台。
+      // remDeviceFilter 留空即全量，与 loadReminders 里的「不传 device_pk」对齐。
+      this.remDeviceFilter = '';
+      await this.loadReminders();
+    },
+    // 人格预设页的数据**按需加载**（不进loadAll）：
+    // 全平台只有管理员能进这一页，而 loadAll 是登录后必跑的，
+    // 非管理员每次登录都白拉一次 403 只会污染全局 err 条。
+    async loadPersonas(){
+      this.err = '';
+      await this.loadPresetMeta();
+      await this.loadPresets();
+    },
+    async loadDevices(){
+      this.devBusy = true;
+      try{
+        const r = await this.api('/api/devices'); if(!r) return;
+        this.devices = r;
+        if (this.curDeviceId && !r.some(d => d.id === this.curDeviceId)) this.curDeviceId = null;
+        if (!this.curDeviceId && r.length) this.curDeviceId = r[0].id;
+        // 时区是**增强信息**，与 token 用量并列逐台补，都不阻塞设备表本身。
+        // 不 await：一个时区接口慢不该让整张设备表停在"正在读取设备列表…"。
+        this.loadDevTzAll();
+        await this.loadDeviceTokens();
+      }finally{ this.devBusy = false; }
+    },
+    // 逐台补「设备按哪个时区」（GET /api/devices/{pk}/timezone）。
+    //
+    // 管理员为什么也要看：排障时最常见的误判是「提醒没响」——
+    // 其实响了，只是按**设备所在地**的钟响的。家属报"8 点没响"、
+    // 而设备在拉各斯，那 8 点其实是北京时间 15:00。没有这一列，
+    // 管理员只能去猜、或者手工翻设备的 IP 再查时区。
+    //
+    // 串行 + 已缓存不重取：设备本来就少，并发省不了多少，反而在弱网下
+    // 同时压多个请求更容易整页卡住。单台失败只让那一格留空。
+    async loadDevTzFor(id, force){
+      if (!id) return null;
+      if (!force && this.devTzMap[id]) return this.devTzMap[id];
+      try{
+        const t = await this.api('/api/devices/'+id+'/timezone');
+        if (t) this.devTzMap[id] = t;      // Vue 3 Proxy 响应式，直接赋值即可
+        return t || null;
+      }catch(e){
+        return null;
+      }
+    },
+    async loadDevTzAll(){
+      for (const d of this.devices){
+        if (!this.devTzMap[d.id]) await this.loadDevTzFor(d.id);
+      }
+    },
+    // 管理员代解绑（POST /api/devices/{pk}/unbind，仅管理员，204 无响应体）。
+    //
+    // 为什么要有二次确认且把后果写进确认框：这是**跨账户**的破坏性操作，管理员
+    // 很容易把它当成「删除设备」。实际上它只清 owner_id / bound_at，设备行与
+    // 提醒全保留 —— 这三件事必须在点确定之前看到。
+    //
+    // 还有一条**必须写进确认框**的操作步骤：解绑后设备**不会自动重新出码**。
+    // 取码循环收到「服务端说已绑定」就 break（elder_bind_guide.cc:333-338），已绑定
+    // 设备此后没有任何周期取码；CheckNewVersion() 只在开机调一次；WS 被拒也不会
+    // 自动重启；Display::ShowNotification 是只打日志的空桩，屏幕不会自己变。
+    // 所以家属站在设备旁边只会觉得「它突然不吱声了」—— 没人告诉他要拔电源，
+    // 救援链就断在最后一步。写「请重启设备」不够，拔插头才是老人家属认得的动作。
+    //
+    // ⚠️ api() 对 204 返回 null（res.text() 为空串），所以**不能**用 `if (!r)` 判失败；
+    // 真正的失败是 throw 出来的 Error（403 非管理员 / 400 设备本就未绑定）。
+    async unbindDevice(d){
+      if (!d || !d.owner_id) return;
+      const ok = confirm(
+        '确定把设备「' + d.name + '」从当前账户解绑？\n\n' +
+        '· 该设备将脱离原账户（原归属：' + this.ownerName(d) + '），解绑立即生效\n' +
+        '· 原账户的提醒、回执、交互记录全部保留，不会删除\n' +
+        '· 注意：设备不会立刻安静 —— 它当时若还连着线，会继续正常对话，直到自己重连。\n' +
+        '  这不是解绑失败；解绑的归属已经生效了\n' +
+        '· 请让家属把设备的电源拔掉、等几秒再插上\n' +
+        '  重启并联网后，屏幕上才会显示新的激活码（稍等片刻，不必反复操作）\n' +
+        '  超过一分钟仍无码，让家属把电源再拔一次\n' +
+        '· 解绑后屏幕不会显示任何提示，这是预期现象，不是坏了\n' +
+        '· 如果家属不在设备旁边，请先告知他做完「拔电源再插上」这一步\n\n' +
+        '此操作会以 WARNING 级别写入服务端日志。'
+      );
+      if (!ok) return;
+      try{
+        await this.api('/api/devices/' + d.id + '/unbind', {method:'POST'});
+        await this.loadDevices();
+        alert('已解绑「' + d.name + '」，立即生效。\n\n' +
+              '注意：设备不会立刻安静下来 —— 它当时若还连着线，会继续正常对话，直到自己重连。\n' +
+              '这不是解绑失败。请让家属把设备的电源拔掉、等几秒再插上；\n' +
+              '设备重新启动并联网后，屏幕上才会显示新的激活码（稍等片刻，不必反复操作）。\n' +
+              '那时家属就能用新账户重新绑定。若超过一分钟仍无码，让他把电源再拔一次。\n' +
+              '屏幕不会显示任何提示，这是预期现象，不是坏了。\n\n' +
+              '如果家属不在设备旁边，请先告知他做完这一步。');
+      }catch(e){ this.err = e.message; }
+    },
+    // 每台设备的 token 用量：逐台调 /api/admin/usage/summary?device_id=<pk>。
+    //
+    // 为什么不是一次拿全量再在前端分桶：/api/admin/usage/summary 的聚合口径是
+    // **整段筛选**（calls/total_tokens/by_usage/by_day），没有 by_device 分组；
+    // /api/admin/usage/rows 虽带 device_id，但 limit 上限 200 条，前端分桶
+    // 只能得到「最近 200 次调用的分摊」，那不是用量，是流水抽样 —— 拿它当
+    // 「token 用量」列展示会得出错误的对账结论。
+    // 遗留项：后端在 usage_summary 里加 by_device，一次查询即可（现在是 N 次）。
+    async loadDeviceTokens(){
+      const ids = this.devices.map(d => d.id);
+      if (!ids.length){ this.devTokensById = {}; return; }
+      this.devUsageBusy = true;
+      try{
+        const rs = await Promise.all(ids.map(pk =>
+          this.api('/api/admin/usage/summary?device_id=' + pk)
+              .then(s => [pk, s && s.total_tokens ? s.total_tokens : 0])
+              .catch(() => [pk, 0])));
+        const map = {};
+        rs.forEach(it => { map[it[0]] = it[1]; });
+        this.devTokensById = map;
+      }finally{ this.devUsageBusy = false; }
+    },
+    devTokens(pk){ return this.devTokensById[pk]; },
+    // 设备的「类型」。⚠️ **后端目前没有 device_type 字段**（已核 Device 模型与
+    // DeviceOut，均无），所以这里给的是管理员唯一分得清的口径：绑定的屏幕规格。
+    // 留空文案必须明确指向原因，否则会被读成「查坏了」。
+    devType(d){
+      const a = this.avatars.filter(x => x.id === d.avatar_id)[0];
+      if (!a) return '未绑定形象（型号未上报）';
+      return a.screen_width + '×' + a.screen_height + ' 屏';
+    },
+    // 设备拥有者的用户名。⚠️ /api/devices 只返回 owner_id，**不返回用户名**，
+    // 而平台也没有「列出全部用户」的接口 —— 已知用户名只有两个来源：
+    // 自己登录的 this.user，以及审计记录里的 admin_username。
+    // 取不到时显示 owner_id 而不是「未知」，管理员至少还能拿它去工单里定位。
+    ownerName(d){
+      if (!d.owner_id) return '未绑定用户';
+      if (this.user && this.user.id === d.owner_id) return this.user.username;
+      const known = this.ownerNames[d.owner_id];
+      return known || ('用户 #' + d.owner_id);
+    },
+    deviceName(pk){
+      const d = this.devices.filter(x => x.id === pk)[0];
+      return d ? d.name : ('设备 #' + pk);
+    },
+    async loadAvatars(){ const r = await this.api('/api/avatars'); if(r) this.avatars = r; },
+    // 灯效编辑器的元数据（状态清单 / 动效 / 色板 / 取值范围）。
+    // 与 loadAvatars 一起拉：形象弹窗一打开就要渲染 7 行灯效，晚到就会出现
+    // 一段空白表格，运营会以为"这台部署没有灯效配置"。
+    // ⚠️ 失败不静默：没有这份清单，弹窗里的下拉与滑杆全是空的，
+    // 而"空下拉"看起来像正常状态，不报错就没人知道是接口挂了。
+    async loadLightMeta(){
+      try{
+        const r = await this.api('/api/avatars/light-presets');
+        if (!r) return;
+        this.lightStates = r.states || [];
+        this.lightEffects = r.effects || [];
+        this.lightColors = r.colors || [];
+        const rnd = r.random || {};
+        this.lightRandomRgb = rnd.rgb || '#000000';
+        this.lightRandomEffects = rnd.effects || [];
+        this.lightMeta = r;
+        // 元数据可能比弹窗晚到（loadAll 是并行拉的）。那一刻 lightStates 已经
+        // 有值、aForm.emotion_lights 还是 {} —— 模板会在 undefined 上取 .effect
+        // 直接抛渲染错误，整个弹窗变空白。补一次归一即可，成本为零。
+        if (this.aBox && this.aForm){ this.fillLights(); }
+      }catch(e){ this.err = '灯效元数据加载失败：' + e.message; }
+    },
+    async loadProviders(){ const r = await this.api('/api/providers'); if(r) this.providers = r; },
+    // 音色目录 + 就绪度面板。两者都**不能阻塞**页面其他部分：
+    // 音色目录拉不到时音色框退化成「只有自定义输入」仍可用（宁可少功能不可报错），
+    // 就绪度拉不到只显示「读取中」而不是把整页卡住。
+    async loadVoiceCatalog(){
+      try{
+        const r = await this.api('/api/providers/catalog');
+        if (r && r.voices) {
+          this.voiceCatalog = Object.assign(this.voiceCatalog, r);
+          this.ttsVendors = r.vendors || [];
+          this.voicesByVendor = r.voices_by_vendor || {};
+          this.edgeAvailable = r.edge_available !== false;
+          // ⚠️ 用 Array.isArray 兜住，而不是 `|| []`：预置字段缺失/类型不对时
+          // 退回「只有自部署三项」的下拉，而不是让模板里 v-for 拿到非数组直接抛错。
+          this.providerPresets = Array.isArray(r.provider_presets) ? r.provider_presets : [];
+          // 本地自建服务默认值（本地 ASR / 向量化"选中即用"的地址来源）。
+          // 同样用类型兜底：拿不到就退回空表，本地两项在下拉里仍然可选，
+          // 只是不自动填 endpoint —— 后端保存时还会兜一次（归一化）。
+          this.localServices = (r.local_services && typeof r.local_services === 'object')
+            ? r.local_services : {};
+          // 「厂商 API 风格」里**真正能存进库**的取值集合。
+          // 为什么必须从服务端拿：腾讯云/Edge 的 api_style 是「供应商级」的
+          // （tencent / edge），它们**不在** API_STYLES 白名单里 —— 这是
+          // 2026-10-22 实测撞出来的：前端把 'tencent' 填进那一栏保存，
+          // 后端 ProviderIn 的校验器直接 500「api_style 只能是 …」。
+          // 判据只在服务端一处（model_catalog.API_STYLES），前端不抄第二份。
+          this.apiStyleValues = Array.isArray(r.api_styles)
+            ? r.api_styles.map(x => x.value) : [];
+          // 目录到达后要重新拆分：openPreset/editAvatar/openProvider 可能在
+          // 目录还空时就把存量音色判成了「不在清单里」，落进自定义框。
+          if (this.pEdit) Object.assign(this.pEdit, this.splitVoice(this.pEdit.tts_voice));
+        }
+      }catch(e){ /* 目录缺失不致命：自定义输入仍然可用 */ }
+      // 再取一次「当前生效厂商的音色」。
+      //
+      // 为什么不能只用上面那份 /api/providers/catalog：那份的 voices 是
+      // **Edge 全量清单**（VOICE_CATALOG），而部署实际在用的可能是腾讯云 ——
+      // 于是在管理后台给角色/形象选音色，选出来的是 Edge 的名字，
+      // 服务端 _shape_ok_voice() 发现形态不符会静默置空，管理员以为换成功了。
+      // 生产上角色 tts_voice 存着 zh-CN-XiaoxiaoNeural 而 TTS 走腾讯云，
+      // 就是这么来的。voice-options 按 resolve_row(db,"tts") 的真实结果给清单。
+      try{
+        const o = await this.api('/api/providers/voice-options');
+        if (o){
+          this.activeVoices = Array.isArray(o.voices) ? o.voices : [];
+          this.activeVoiceVendor = o.vendor_label || o.vendor || '';
+          this.activeVoiceDefault = o.default_voice || '';
+          // 清单变了要重新拆分：原本判成「自定义」的 Edge 音色，
+          // 现在应该显示成「不在清单里」，而不是被静默当成合法值。
+          if (this.pEdit) Object.assign(this.pEdit, this.splitVoice(this.pEdit.tts_voice));
+        }
+      }catch(e){ /* 拿不到就沿用 Edge 清单，至少不空白 */ }
+    },
+    // 语音侧的「测试连接」走独立端点：**真打一次**合成。
+    // 不能复用 /api/providers/test —— 那个只覆盖 chat/embed/rerank，
+    // 语音点过去会得到「请先创建角色」，管理员会以为是自己建错了角色。
+    async testVoice(){
+      // ---- 前置提醒：测试读的是**数据库里已保存**的配置 ----
+      // 这个端点一律 resolve_row(db, usage)从库里取配置，表单里没保存的内容
+      // 它一概看不见。管理员的典型误判是「新增一条配置 -> 填音色 -> 点真实测试
+      // -> 看到 no_config -> 认定 Edge TTS 不能用」，而真相只是「你没点保存」。
+      // 所以在白跑一趟之前先说破。注意是**提示后照旧调用**，不是静默中止 ——
+      // 管理员可能只是想验证「库里那条已保存的配置还通不通」。
+      if (this.pForm){
+        const snap = this.pFormSnapshot;
+        const isNew = !this.pForm.id;
+        // 深比较：JSON.stringify 逐字比（不引 lodash；本仓已有同款写法）。
+        // 快照缺失（理论上不会，editProvider 一定会赋值）时保守当成「有改动」。
+        const dirty = !snap
+          || JSON.stringify(this.pForm) !== JSON.stringify(snap.form)
+          || this.paramsText !== snap.paramsText;
+        if (isNew || dirty){
+          alert('本次测试会使用**已保存**的配置。\n\n'
+            + (isNew
+                ? '当前是一条尚未保存的新增配置，数据库里还没有它 —— 服务端读不到。'
+                : '当前表单有未保存改动，服务端读的仍是上次保存时的内容。')
+            + '\n\n建议先点「保存」再点「真实测试」。'
+            + '\n（现在仍会继续发起测试，用的是已保存的那份配置。）');
+        }
+      }
+      this.testResult = null;
+      const usage = (this.pForm && this.pForm.kind==='asr') ? 'asr' : 'tts';
+      const d = await this.api('/api/providers/test-voice',
+        {method:'POST', body:JSON.stringify({usage, text:'老人，今天该吃药了'})});
+      if (d) this.testResult = d;
+    },
+    async loadReadiness(){
+      this.readyBusy = true;
+      try{
+        const r = await this.api('/api/providers/readiness');
+        if (r) this.readiness = r;
+      }catch(e){ this.readiness = null; }
+      finally{ this.readyBusy = false; }
+    },
+    labelOfUsage(u){
+      const hit = (this.readiness&&this.readiness.usages||[]).find(x=>x.usage===u);
+      return hit ? hit.label : u;
+    },
+    // 提醒列表。remDeviceFilter 为空 = 跨全部设备（管理员排障的默认视角，
+    // GET /api/reminders 不带 device_pk 时管理员拿到全量，非管理员仍按 owner 收窄，
+    // 鉴权在服务端 filters.py/reminders.py:list_reminders）。
+    // 回执与统计仍按 curDeviceId 单设备取 —— 那两个端点本来就是单设备口径。
+    async loadReminders(){
+      this.remBusy = true;
+      try{
+        const q = this.remDeviceFilter ? '?device_pk=' + this.remDeviceFilter : '';
+        const r = await this.api('/api/reminders' + q);
+        this.reminders = r || [];
+        // ⚠️ 这里**不**回写 curDeviceId：curDeviceId 有 watcher（见 watch 段），
+        // 回写会触发第二次 loadReminders —— 一次筛选白打两遍接口。
+        // 需要同步的地方由 onRemDeviceFilter 显式做。
+        if (!this.curDeviceId){ this.events = []; this.stat = null; return; }
+        const e = await this.api('/api/devices/'+this.curDeviceId+'/events?limit=50');
+        if (e) this.events = e;
+        const s = await this.api('/api/stats/overview?device_pk='+this.curDeviceId);
+        this.stat = s;
+      }catch(e){ this.err = e.message; }
+      finally{ this.remBusy = false; }
+    },
+    // 切设备筛选：同步 curDeviceId（决定回执卡看哪台）后再取数。
+    // 写成显式两步而不是在 loadReminders 里回写，就是为了避开上面那条 watcher 回路。
+    onRemDeviceFilter(){
+      this.curDeviceId = this.remDeviceFilter ? Number(this.remDeviceFilter) : null;
+      this.loadReminders();
+    },
+    // 「按用户筛」是纯前端过滤，不重打接口：ownerOptions 由当前 reminders
+    // 派生，换一次筛选条件就要重算选项，重打接口会让下拉选项自己跳。
+    applyRemFilter(){ /* 响应式联动 shownReminders，此处仅留显式入口以便读懂模板 */ },
+
+    // -------- 设备（管理员端只读：这里只保留「跳去看」的方法）--------
+    openReminders(d){
+      // 顺序有意义：先定筛选范围再改 curDeviceId —— 后者有 watcher 负责取数，
+      // 两者同一 tick 内改完，watcher 触发时读到的已经是新范围。
+      this.remDeviceFilter = String(d.id);
+      this.remUserFilter = '';
+      this.curDeviceId = d.id;
+      this.tab = 'reminders';
+    },
+    openStats(d){
+      // 统计页只需要 stat 一个数，**不复用 loadReminders** —— 那个方法的
+      // reminders 查询走 remDeviceFilter（可能停在另一台设备上），拿它刷新统计
+      // 会顺带把提醒列表刷成别的设备的，看着像 bug。
+      this.curDeviceId = d.id; this.tab = 'stats';
+      this.api('/api/stats/overview?device_pk='+d.id)
+        .then(s => { this.stat = s; })
+        .catch(e => { this.err = e.message; });
+    },
+
+    // -------- 提醒（管理员端只读 + 一个排障用的开关）--------
+    // 从提醒列表点「看回执」：切到该条所属设备并把回执卡显示出来。
+    // 不跳 tab —— 回执卡就在同一页下方，管理员是在同一个上下文里比对
+    // 「规则这么设 ↔ 回执长这样」，跳走等于让他来回切两次。
+    openRemindersOf(r){ this.curDeviceId = r.device_id; this.loadReminders(); },
+    async toggleReminder(r){
+      // 暂停/启用是排障动作（提醒误报时先止血），刻意保留写操作：
+      // 它不改变规则内容，只决定「现在还响不响」，事后家属一看就懂。
+      const act = r.enabled ? '暂停' : '启用';
+      if (!confirm(act + '提醒「'+r.title+'」？\n\n不会删除规则，家属在 APP 上仍能看到它，'
+                   + '重新启用后立刻恢复。')) return;
+      try{
+        await this.api('/api/reminders/'+r.id+'/toggle', {method:'POST'});
+        await this.loadReminders();
+      }catch(e){ this.err = e.message; }
+    },
+
+    // -------- 形象 --------
+    blankAvatar(){
+      return { name:'', description:'', eaf_pack_name:'', eaf_pack_url:'', eaf_pack_sha256:'',
+        screen_width:320, screen_height:240,
+        emotion_lights:{}, enabled:true };
+    },
+    editAvatar(a){
+      this.aForm = a ? JSON.parse(JSON.stringify(a)) : this.blankAvatar();
+      // 音色归人格预设，形象不再持有。这里把它从表单里摘掉，让 PATCH 走
+      // exclude_unset **根本不碰这一列**（后端仍保留该列做角色缺音色时的兜底）。
+      // 留着它来回搬运，等于为"曾经的形象有音色"在代码里长期养一条旁路。
+      delete this.aForm.tts_voice;
+      delete this.aForm.tts_voice_custom;
+      // 必须先补全再开弹窗：模板里直接读 aForm.emotion_lights[st.key].effect，
+      // 状态或字段缺一个，Vue 首次渲染就会在 undefined 上取属性而报错。
+      this.fillLights();
+      this.aBox = true;
+    },
+    // 保证 emotion_lights 7 个状态 × 4 个字段都在（后端也会归一，
+    // 但界面首次渲染必须是完整的，否则滑杆显示空值）。
+    fillLights(){
+      // 同上：清单缺失时保留原值，避免一次保存把 7 个状态全归零。
+      if (!this.lightStates.length){
+        this.aForm.emotion_lights = this.aForm.emotion_lights || {}; return;
+      }
+      const src = this.aForm.emotion_lights || {};
+      const out = {};
+      this.lightStates.forEach(st => {
+        const d = (this.lightMeta.defaults || {})[st.key] || {};
+        const cur = src[st.key] || {};
+        out[st.key] = {
+          rgb: cur.rgb || d.rgb || '#4A90D9',
+          effect: cur.effect || d.effect || 'breath',
+          brightness: Number(cur.brightness || d.brightness || 100),
+          interval_ms: Number(cur.interval_ms || d.interval_ms || 800),
+        };
+      });
+      this.aForm.emotion_lights = out;
+    },
+    lightHasInterval(key){
+      const eff = (this.aForm.emotion_lights[key] || {}).effect;
+      const e = (this.lightEffects || []).filter(x => x.effect === eff)[0];
+      return !!(e && e.interval);
+    },
+    // 换效果。**必须顺带处理"随机色"**：用户先选"星光 + 随机"再改成"常亮"，
+    // rgb 还留着 #000000，而固件对常亮/呼吸的 color==0 就是**灯灭** ——
+    // 界面显示"随机"、实际不亮，是最难排查的一种。
+    pickEffect(key, ev){
+      const eff = ev.target.value;
+      const l = this.aForm.emotion_lights[key];
+      if (!l) return;
+      l.effect = eff;
+      if (l.rgb === this.lightRandomRgb
+          && (this.lightRandomEffects || []).indexOf(eff) < 0){
+        l.rgb = (this.lightColors[0] || {}).rgb || '#FFE9C4';
+      }
+    },
+    // 打开颜色弹窗。坐标按按钮的 getBoundingClientRect 算，并夹在视口内：
+    // 表格最后一行靠页面底部时，往下弹会被浏览器裁掉，看起来像"点了没反应"。
+    openLightColor(key, ev){
+      const l = this.aForm.emotion_lights[key];
+      if (!l) return;
+      const r = ev.currentTarget.getBoundingClientRect();
+      const W = 236, H = 220;   // 弹窗宽（与模板里的 width 一致）与估算高度
+      this.lightPick = {
+        open: true, key: key, rgb: l.rgb,
+        left: Math.max(12, Math.min(r.left, window.innerWidth - W - 12)),
+        top: Math.max(12, Math.min(r.bottom + 6, window.innerHeight - H)),
+        randomAllowed: (this.lightRandomEffects || []).indexOf(l.effect) >= 0,
+      };
+    },
+    applyLightColor(rgb){
+      const l = this.aForm.emotion_lights[this.lightPick.key];
+      if (l) l.rgb = rgb;
+      this.lightPick.open = false;
+    },
+    // 颜色的展示名：关灯不显示色名，随机显示"随机"，色板内的显示中文名，
+    // 其余（老数据里用户手填过的颜色）原样显示 hex —— 不要显示成空，
+    // 那会让人以为颜色丢了。
+    lightColorLabel(l){
+      if (!l || !l.effect || l.effect === 'off') return '';
+      if (l.rgb === this.lightRandomRgb) return '随机';
+      const hex = String(l.rgb || '').toUpperCase();
+      const c = (this.lightColors || []).filter(x => String(x.rgb).toUpperCase() === hex)[0];
+      return c ? c.name : String(l.rgb || '');
+    },
+    lightColorName(key){
+      return this.lightColorLabel(this.aForm.emotion_lights[key]) || '—';
+    },
+    setLight(key, field, val){
+      const l = this.aForm.emotion_lights[key];
+      if (!l) return;
+      const n = Number(val);
+      if (!isFinite(n)) return;
+      if (field === 'brightness') l.brightness = Math.max(1, Math.min(100, Math.round(n)));
+      else l.interval_ms = Math.max(200, Math.min(5000, Math.round(n)));
+    },
+    // 列表里那格「灯效」：只挑待机与提醒两个状态做摘要，不展示全 7 项
+    // （表格宽度有限，且运营扫一眼关心的是"平时什么样、出事什么样"）。
+    lightSummary(a){
+      const el = (a && a.emotion_lights) || {};
+      const one = key => {
+        const l = el[key] || {};
+        if (!l.effect) return '—';
+        if (l.effect === 'off') return '关闭';
+        const e = (this.lightEffects || []).filter(x => x.effect === l.effect)[0];
+        const name = this.lightColorLabel(l);
+        return (e ? e.label : l.effect) + (name ? '·' + name : '');
+      };
+      return '待机 ' + one('neutral') + ' / 提醒 ' + one('alert');
+    },
+    // 把库里存的音色值拆成「下拉框选中的项」+「自定义文本」两半。
+    // 存量数据里可能有不在预置清单里的音色（自建服务），这类必须落到
+    // 自定义输入框里展示，而不是让下拉框「什么都不选」——那会让人以为音色丢了，
+    // 一存就真的清空了。
+    //
+    // 返回值要用 Object.assign 写回 pEdit.tts_voice（而不是新开一个字段），
+    // 因为模板里的 <select v-model="pEdit.tts_voice"> 绑定的是这一个字段；
+    // 若拆到别的字段上，下拉框会显示空选中项，与「什么都不选」无法区分。
+    splitVoice(v){
+      v = (v||'').trim();
+      if (!v) return { tts_voice:'', tts_voice_custom:'' };
+      if (this.ttsVoices.some(x=>x.id===v)) return { tts_voice:v, tts_voice_custom:'' };
+      return { tts_voice:'__custom__', tts_voice_custom:v };
+    },
+    // 保存前把选择结果收敛成一个真实字符串。
+    // ⚠️ 漏了这一步会把字面量 '__custom__' 存进库：那是个不存在的音色，
+    // 表现为「保存成功但声音变了」，属于最难自查的一类静默故障。
+    resolveVoice(sel, custom){
+      sel = sel || '';
+      if (sel === '__custom__') return (custom||'').trim();
+      return sel;
+    },
+    voiceOf(v){ return this.ttsVoices.find(x=>x.id===v) || null; },
+    async saveAvatar(){
+      // emotion_lights 在表单里已经是对象（editAvatar 的 fillLights 补全过），
+      // 直接提交；后端仍会按 7 状态归一一次。
+      // 形象不含音色：editAvatar 已把它从表单摘掉，这里不再做任何音色收敛。
+      const body = JSON.parse(JSON.stringify(this.aForm));
+      delete body.id; delete body.created_at;
+      try{
+        if (this.aForm.id) await this.api('/api/avatars/'+this.aForm.id, {method:'PATCH', body:JSON.stringify(body)});
+        else await this.api('/api/avatars', {method:'POST', body:JSON.stringify(body)});
+        this.aBox = false; await this.loadAvatars();
+      }catch(e){ this.err = e.message; }
+    },
+    async removeAvatar(a){
+      if (!confirm('删除形象「'+a.name+'」？')) return;
+      await this.api('/api/avatars/'+a.id, {method:'DELETE'});
+      await this.loadAvatars();
+    },
+
+    // -------- AI --------
+    blankProvider(){
+      return { name:'', kind:'llm_main', provider:'deepseek', endpoint:'', api_key:'',
+        model:'', api_style:'', supports_stream:false, timeout_sec:30, max_retries:1,
+        context_window:0, params:{}, priority:10, enabled:true,
+        params_text_voice:'', tts_voice_custom:'' };
+    },
+    // 换厂商 / 换能力 / 打开弹窗时，把预置字段同步进表单。
+    // ⚠️ 与旧实现的关键差别：旧版只在「值为空」时才填，于是任何一个不走
+    //    @change 的路径（切能力后 provider 残留、存量空串行）都会留下空地址，
+    //    而空地址在语音链路上是**致命**的 —— 2026-10-21 那条腾讯云 TTS 行
+    //    就是这么把整条链路打死的。现在改为「预置说了算，除非管理员手动解锁」。
+    applyPreset(){
+      const p = this.activePreset;
+      if (!p) return;
+      if (this.apiStyleStorable && !this.presetOverride.api_style) {
+        this.pForm.api_style = p.api_style;
+      }
+      if (!this.presetOverride.endpoint && this.endpointFromPreset) {
+        this.pForm.endpoint = p.endpoint;
+      }
+      if (!this.presetOverride.model) {
+        if (this.modelHidden) this.pForm.model = '';
+        else if (this.presetModelDefault) this.pForm.model = this.presetModelDefault;
+      }
+    },
+    // 解锁某个预置字段（私有化/代理场景需要自己填地址）
+    unlockPreset(field){
+      this.presetOverride[field] = true;
+    },
+    resetPresetOverride(){
+      this.presetOverride = { endpoint:false, model:false, api_style:false };
+    },
+    // 换「能力」时必须联动平台下拉。
+    // 真因：blankProvider() 的 provider 是 'deepseek'，用户把能力切成 TTS 后，
+    // `<select>` 里根本没有 deepseek 这一项 —— 浏览器显示成第一项（腾讯云），
+    // 而 v-model 还留着 deepseek。若用户以为「它已经是腾讯云了」直接保存，
+    // 存进去的就是一个**在 TTS 预置里不存在**的厂商，预置全部失效。
+    onKindChange(){
+      const isTts = this.pForm.kind === 'tts';
+      const ttsValues = (this.ttsVendors || []).map(v => v.value);
+      const inTts = ttsValues.includes(this.pForm.provider);
+      const inOthers = (this.providerPresets || []).some(p => p.value === this.pForm.provider);
+      if (isTts && !inTts) {
+        const first = (this.ttsVendors || [])[0];
+        if (first) this.pForm.provider = first.value;
+      } else if (!isTts && inTts && !inOthers) {
+        const first = (this.providerPresets || [])[0];
+        if (first) this.pForm.provider = first.value;
+      }
+      this.resetPresetOverride();
+      this.applyPreset();
+    },
+    // 选厂商 → 自动填好该家要的字段。
+    onProviderChange(){
+      // 换厂商等于换了一整套预置，之前的「手动解锁」不再有任何意义
+      this.resetPresetOverride();
+      const info = this.vendorInfo;
+      if (!info) {
+        // 非 TTS：走 provider_presets 预置。__other__ / 自部署 / Dify /
+        // 火山方舟 都不在预置表里 —— 这时**不干预**，让管理员自己填。
+        const preset = this.providerPreset;
+        if (!preset) {
+          // 但有个例外必须管：切到预置表之外的服务（Ollama / Dify / 自建…）时，
+          // 清掉上一个**本地预置**留下的 local_* 风格。留着它，后端会按本地
+          // 协议发请求 —— 症状是「明明配了 Ollama，却去连 8082」且日志无异常。
+          if (this.localService) this.pForm.api_style = '';
+          return;
+        }
+        // 本地预置隐含能力分类（选中「本地 ASR」而能力还停在 llm_main 时，
+        // 后端保存时会强制改 kind —— 这里先同步，管理员至少看得见）。
+        // 必须放在取模型之前：模型名正是按 kind 去预置表里查的。
+        if (preset.kind) this.pForm.kind = preset.kind;
+        this.applyPreset();
+        return;
+      }
+      this.applyPreset();
+      // 换厂商后音色必然失效（火山只认 BV00x、百炼只认 Cherry）
+      this.pForm.params_text_voice = '';
+      this.pForm.tts_voice_custom = '';
+    },
+    // 直接改「厂商 API 风格」→ 本地服务一键就绪（需求：选本地 ASR / 本地
+    // 向量化时不需要填写其他信息，点保存就能用）。默认地址取服务端下发的
+    // local_services，不硬编码。**不动 kind**：风格是管理员主动改的，能力
+    // 可能是特意选的；真要错配，后端保存时会强制对齐（providers 归一化）。
+    onApiStyleChange(){
+      const ls = this.localService;
+      if (!ls) return;
+      if (!this.pForm.endpoint) this.pForm.endpoint = ls.endpoint;
+      if (!this.pForm.model)    this.pForm.model    = ls.model;
+    },
+    // 「测试连接」与「解析用途」：调到新增的两个网关端点上
+    async testModel(){
+      this.testResult = null;
+      const usageMap = {llm:'chat', llm_light:'light', embedding:'embed', rerank:'rerank'};
+      const usage = this.testUsage || usageMap[this.pForm.kind] || 'chat';
+      const d = await this.api('/api/providers/test',
+        {method:'POST', body:JSON.stringify({usage, messages:[{role:'user',content:'你好，请用一句话介绍自己'}]})});
+      if (d) this.testResult = d;
+    },
+    async resolveUsage(){
+      this.testResult = null;
+      const d = await this.api('/api/providers/resolve?usage='+(this.testUsage||'chat'));
+      if (d) this.testResult = {ok:true, model:d.name+' → '+d.kind+'/'+d.model+'（'+(d.fallback?'兜底命中':'首选')+'）',
+        attempts:[{name:d.name, kind:d.kind, ok:true}], elapsed_ms:d.timeout_sec*1000};
+    },
+    editProvider(p){
+      this.pForm = p ? JSON.parse(JSON.stringify(p)) : this.blankProvider();
+      if (!('params_text_voice' in this.pForm)) this.pForm.params_text_voice='';
+      if (!('tts_voice_custom' in this.pForm)) this.pForm.tts_voice_custom='';
+      // 音色存在 params.voice（服务端 pick_voice 的第三级回落），不是独立字段
+      const savedVoice = (this.pForm.params && this.pForm.params.voice) || '';
+      if (savedVoice){
+        const known = (this.voicesByVendor||{})[this.pForm.provider] || [];
+        if (known.some(x=>x.id===savedVoice)) this.pForm.params_text_voice = savedVoice;
+        else { this.pForm.params_text_voice = '__custom__'; this.pForm.tts_voice_custom = savedVoice; }
+      }
+      this.paramsText = JSON.stringify(this.pForm.params||{}, null, 2);
+      // ---- 预置字段：先判「存量里的值算不算管理员自定义」，再补齐 ----
+      // 打开弹窗时 reset 一次，避免上一次的解锁状态串到这一条。
+      this.resetPresetOverride();
+      const preset = this.activePreset;
+      if (preset) {
+        // 存量行里已经写死的地址/模型若与预置**不同**，说明有人特意改过
+        // （私有化部署、代理网关）。这时保持可编辑且 applyPreset 不去覆盖，
+        // 否则一次「打开就保存」就能把生产地址悄悄换回官方域名。
+        if (this.endpointFromPreset && (this.pForm.endpoint || '').trim()
+            && this.pForm.endpoint !== preset.endpoint) {
+          this.presetOverride.endpoint = true;
+        }
+        if (this.modelFromPreset && (this.pForm.model || '').trim()
+            && this.pForm.model !== this.presetModelDefault) {
+          this.presetOverride.model = true;
+        }
+        // 空着的预置字段就地补齐：管理员**看得见**这条实际打哪个域名，
+        // 也避免「打开→原样保存」把空串再写回库一次。
+        this.applyPreset();
+        this.paramsText = JSON.stringify(this.pForm.params||{}, null, 2);
+      }
+      // 打开弹窗那一刻的深拷贝快照，供 testVoice 判断「表单有没有未保存改动」。
+      // 必须放在 params_text_voice / tts_voice_custom 归一化**之后**取，否则
+      // 快照里存的是归一化前的形态，点测试时立刻被误判成「有改动」。
+      // 连 paramsText 一起存：它才是 params 的编辑真相 —— 只比 pForm.params
+      // 的话，管理员在 JSON 框里改了音色而没点任何地方，是检测不出来的改动。
+      this.pFormSnapshot = {
+        form: JSON.parse(JSON.stringify(this.pForm)),
+        paramsText: this.paramsText,
+      };
+      this.testResult = null;
+      this.pBox = true;
+    },
+    async saveProvider(){
+      try{ this.pForm.params = this.paramsText.trim() ? JSON.parse(this.paramsText) : {}; }
+      catch(e){ this.err = 'JSON 格式错误：'+e.message; return; }
+      // 音色：把下拉/自定义收敛成 params.voice 这一个字段。
+      // ⚠️ 漏了会把字面量 '__custom__' 存进库 —— 那是个不存在的音色，
+      // 表现为「保存成功但声音变了」，属于最难自查的静默故障。
+      if (this.pForm.kind==='tts'){
+        let voice = '';
+        if (this.pForm.params_text_voice==='__custom__'){
+          voice = (this.pForm.tts_voice_custom||'').trim();
+          if (!voice){ this.err='音色选了「其他」但没填音色名。'; return; }
+        } else if (this.pForm.params_text_voice){
+          voice = this.pForm.params_text_voice;
+        }
+        if (voice) this.pForm.params.voice = voice;
+        else delete this.pForm.params.voice;
+      }
+      const body = JSON.parse(JSON.stringify(this.pForm));
+      delete body.id; delete body.created_at;
+      // 这两个是纯前端的临时字段，不入库
+      delete body.params_text_voice; delete body.tts_voice_custom;
+      try{
+        if (this.pForm.id) await this.api('/api/providers/'+this.pForm.id, {method:'PATCH', body:JSON.stringify(body)});
+        else await this.api('/api/providers', {method:'POST', body:JSON.stringify(body)});
+        this.pBox = false; await this.loadProviders(); await this.loadReadiness();
+      }catch(e){ this.err = e.message; }
+    },
+    async removeProvider(p){
+      if (!confirm('删除配置「'+p.name+'」？')) return;
+      await this.api('/api/providers/'+p.id, {method:'DELETE'});
+      await this.loadProviders(); await this.loadReadiness();
+    },
+    async exportXiaozhi(){
+      const d = await this.api('/api/providers/export/xiaozhi');
+      if (d) { console.log(d); alert('已导出到浏览器控制台，可复制到小智 config.yaml 的 selected_module 下'); }
+    },
+
+    // -------- token 用量（全平台，仅管理员）--------
+    // 与管理端 /api/admin/usage 约定：summary 给聚合（calls/tokens/by_usage/by_day），
+    // rows 给最近流水。接口未上线时错误条友好提示，页面不白屏。
+    async loadUsage(){
+      this.err = '';
+      try{
+        const q = this.usageFilter ? '?usage=' + encodeURIComponent(this.usageFilter) : '';
+        const [s, rows] = await Promise.all([
+          this.api('/api/admin/usage/summary' + q),
+          this.api('/api/admin/usage/rows?limit=50' + (this.usageFilter ? '&usage=' + encodeURIComponent(this.usageFilter) : ''))
+        ]);
+        this.usageSummary = s;
+        this.usageRows = rows || [];
+      }catch(e){ this.err = '用量统计加载失败：' + e.message; }
+    },
+    usageName(u){
+      return {chat:'对话', light:'轻任务', embed:'向量化', rerank:'重排',
+              vision:'视觉理解', asr:'语音识别', tts:'语音合成',
+              vad:'端点检测'}[u] || u || '—';
+    },
+    // 模型类别：与 model_catalog.USAGE_KIND_LABELS 同一套口径。
+    // 前端留一份兜底，是为了"新接口还没上线、库里已有老数据"时不显示空白；
+    // 服务端下发 kind_label 时以服务端为准。
+    usageKind(u){
+      return {chat:'正式对话模型', light:'轻量任务模型', embed:'向量化模型',
+              rerank:'重排模型', vision:'视觉模型', asr:'语音识别',
+              tts:'语音合成', vad:'端点检测'}[u] || '其他';
+    },
+
+    // -------- 账号安全（修改密码）--------
+    // 后端端点已存在（routers/auth.py change_password），这里只补管理后台入口：
+    // / 用户端有一处，但没有入口的管理员根本不会想到去那边找。
+    openPassword(){
+      this.pwBox = true; this.pwErr = ''; this.pwMsg = '';
+      this.pwForm = {old_password:'', new_password:'', new_password2:''};
+    },
+    async changePassword(){
+      const f = this.pwForm;
+      this.pwErr = ''; this.pwMsg = '';
+      if (!f.old_password){ this.pwErr = '请填写当前密码'; return; }
+      if ((f.new_password||'').length < 6){ this.pwErr = '新密码至少 6 位'; return; }
+      if (f.new_password !== f.new_password2){ this.pwErr = '两次输入的新密码不一致'; return; }
+      if (f.new_password === f.old_password){ this.pwErr = '新密码不能与当前密码相同'; return; }
+      this.pwBusy = true;
+      try{
+        // 原密码错误后端返400（不是 401），避免被 api() 当成登录态失效而清token
+        await this.api('/api/auth/password', {
+          method:'POST',
+          body: JSON.stringify({old_password:f.old_password, new_password:f.new_password})
+        });
+        this.pwForm = {old_password:'', new_password:'', new_password2:''};
+        this.pwMsg = '密码已修改，下次登录请使用新密码。';
+      }catch(e){ this.pwErr = e.message; }
+      finally{ this.pwBusy = false; }
+    },
+
+    // -------- 邮件配置（SMTP）--------
+    // 字段与校验规则一律以 schemas.SmtpConfigIn / SmtpConfigOut 为准，不在前端另立一套。
+    async loadSmtp(){
+      this.smtpErr = ''; this.smtpMsg = '';
+      try{
+        const r = await this.api('/api/admin/mail/smtp');
+        if (!r) return;                // 401：api() 已清登录态
+        this.smtp = r;
+        // ★ 关键：password 用服务端给的掩码只做展示，**绝不回填进输入框**。
+        //   回填的话，管理员不改密码直接点保存，就会把 "ab******gh" 当成密码存回去，
+        //   之后所有邮件全部鉴权失败 —— 而界面上看不出任何异常。
+        this.smtpForm = {
+          host: r.host || '', port: r.port || 465, username: r.username || '',
+          password: '', use_tls: !!r.use_tls, use_ssl: !!r.use_ssl,
+          from_addr: r.from_addr || '', from_name: r.from_name || '',
+          notify_to: r.notify_to || '', enabled: !!r.enabled
+        };
+        this.smtpLoaded = true;
+      }catch(e){ this.smtpErr = 'SMTP 配置加载失败：' + e.message; }
+    },
+    async saveSmtp(){
+      const f = this.smtpForm;
+      this.smtpErr = ''; this.smtpMsg = '';
+      if (!f) return;
+      const host = (f.host||'').trim();
+      const fromAddr = (f.from_addr||'').trim();
+      const notifyTo = (f.notify_to||'').trim();
+      const pw = f.password||'';
+      // 端口/邮箱格式后端也会拦（422），这里先拦一遍是为了给出定位更准的提示，
+      // 而不是把 Pydantic 的英文 msg 直接甩给运维。
+      const port = Number(f.port);
+      if (!host){ this.smtpErr = '请填写 SMTP 服务器地址'; return; }
+      if (!Number.isInteger(port) || port < 1 || port > 65535){
+        this.smtpErr = '端口应是 1~65535 之间的整数'; return;
+      }
+      const addrRe = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+      if (fromAddr && !addrRe.test(fromAddr)){
+        this.smtpErr = '发件邮箱格式不正确'; return;
+      }
+      if (notifyTo && !addrRe.test(notifyTo)){
+        this.smtpErr = '通知收件人格式不正确'; return;
+      }
+      // 端口与加密方式不配套是最常见的配错：465 配 STARTTLS、587 配 SSL，
+      // 服务端都能连上但握手失败，而报错发生在发信时、离配置动作很久远了。
+      // ⚠️ 四种错配都要拦，别只拦「两个都没勾」：465 只勾 STARTTLS（把 STARTTLS
+      // 打在已经隐式 SSL 的465 上）与 587 只勾 SSL 同属错配，只是形式不同。
+      if (port === 465 && !f.use_ssl){
+        this.smtpErr = '端口 465 是直连 SSL，请勾选「使用 SSL」而不是 STARTTLS'; return;
+      }
+      if (port === 587 && !f.use_tls){
+        this.smtpErr = '端口 587 是握手升级，请勾选「使用 STARTTLS」而不是 SSL'; return;
+      }
+      const body = {
+        host, port, username:(f.username||'').trim(),
+        use_tls: !!f.use_tls, use_ssl: !!f.use_ssl,
+        from_addr: fromAddr, from_name:(f.from_name||'').trim(),
+        notify_to: notifyTo, enabled: !!f.enabled
+      };
+      // ★ password 是**只写**字段：留空就**不传这个键**（而不是传空串）。
+      //   传空串是一个有效值，会把已存的密码清掉。
+      if (pw) body.password = pw;
+      this.smtpBusy = true;
+      try{
+        await this.api('/api/admin/mail/smtp', {method:'PATCH', body: JSON.stringify(body)});
+        // 先用服务端返回刷新（loadSmtp 开头会清空 smtpMsg），再置成功提示 ——
+        // 顺序反了的话这句提示会被自己清掉，保存成功却什么都不显示。
+        await this.loadSmtp();
+        this.smtpMsg = pw ? '配置已保存（密码已更新）' : '配置已保存';
+        this.mailTestResult = null;     // 配置变了，之前的测试结论作废
+      }catch(e){ this.smtpErr = '保存失败：' + e.message; }
+      finally{ this.smtpBusy = false; }
+    },
+    async sendTestMail(){
+      this.mailTestResult = null; this.smtpErr = ''; this.smtpMsg = '';
+      const to = (this.testTo||'').trim();
+      if (to && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)){
+        this.smtpErr = '收件邮箱格式不正确'; return;
+      }
+      this.testBusy = true;
+      try{
+        // POST /api/admin/mail/test：后端始终返 200，成败看 ok/error，
+        // 所以这里不能靠抛异常判断失败，必须把结果整个渲染出来。
+        this.mailTestResult = await this.api('/api/admin/mail/test', {
+          method:'POST', body: JSON.stringify({to: to})
+        });
+      }catch(e){ this.mailTestResult = {ok:false, error:e.message, message:'请求失败：' + e.message}; }
+      finally{ this.testBusy = false; }
+    },
+
+
+    // -------- 人格预设运营后台 --------
+    // ⚠️⚠️ **number 型档位提交的是「档位上界」，原样回传 options[].value**
+    // ------------------------------------------------------------------
+    // `meta` 下发的 number 型 options[].value 就是 catalog 里 bands 的 **upper**
+    // （如 0.3/0.6/1.0），前端**不得**改成交"档位下界"。
+    // 两者与 `to_prompt_sentence` 的 `val <= upper` 取第一个档恰好自洽：
+    // 选"偶尔"提交 0.6 → 0.6 <= 0.6 命中第二档 → 渲染出"偶尔可以开个小玩笑"。
+    // 若换成下界，同一份 traits 会渲染成**另一句话**，而值域校验仍然通过、
+    // **没有任何断言会红**（设计边界 W13）——所以这条钉在这里。
+    //
+    // ⚠️ 为什么**一律不提供 0-1 浮点输入框**：档位值域是产品语义，不是数值语义。
+    // 运营看到"0.6"无法判断它意味着什么，而 `options[].label`（"偶尔"）+
+    // 下方灰字的行为描述才是他能据此做决定的东西。给输入框 = 把这个决定
+    // 推回给"谁也不知道 0.6 是多大"的运营。
+    isBandOn(spec, value){
+      const cur = this.pEdit ? this.pEdit.traits[spec.name] : undefined;
+      if (spec.kind === 'multi'){
+        return Array.isArray(cur) && cur.map(String).indexOf(String(value)) >= 0;
+      }
+      return String(cur) === String(value);
+    },
+    setBand(spec, value){
+      if(!this.pEdit) return;
+      if (spec.kind === 'multi'){
+        const cur = Array.isArray(this.pEdit.traits[spec.name])
+          ? this.pEdit.traits[spec.name].slice() : [];
+        const i = cur.map(String).indexOf(String(value));
+        // 再点一次就取消 —— 但**不允许取消到空**：空列表等于"什么话题都不许聊"，
+        // 后端会 400，而用户看到的只是一句"保存失败"。
+        if (i >= 0){
+          if (cur.length <= 1){
+            this.err = '「' + spec.label + '」至少要选一项';
+            return;
+          }
+          cur.splice(i, 1);
+        } else {
+          cur.push(value);
+        }
+        // 按 options 的声明顺序排好再写回：顺序不同会被后端当成"改过"，
+        // 且 diff 视图会显示一条毫无意义的变更。
+        // ⚠️ 取排名用显式 undefined 判断，不能写 ``|| 99``：第一个档位的
+        // 排名是 0，`0 || 99` 会把它排到最后，于是"最轻的一档"跑到了末尾。
+        const order = {};
+        (spec.options || []).forEach((o, idx) => { order[String(o.value)] = idx; });
+        const rank = v => (order[String(v)] === undefined ? 99 : order[String(v)]);
+        cur.sort((a, b) => rank(a) - rank(b));
+        this.pEdit.traits[spec.name] = cur;
+        return;
+      }
+      // 原样回传，绝不四舍五入到别的档（见上方 W13 说明）
+      this.pEdit.traits[spec.name] = value;
+    },
+    // 当前档位的行为描述。**取不到就明说取不到**，不静默显示空白 ——
+    // 空白会被读成"这一维没有行为描述"，而真实原因是"当前值不在任何档位里"。
+    bandEffect(spec, value){
+      if (spec.kind === 'multi'){
+        const arr = Array.isArray(value) ? value : [];
+        if (!arr.length) return '⚠️ 至少要选一项话题范围，否则机器人会拒答一切。';
+        return arr.map(v => {
+          const hit = (spec.options || []).filter(o => String(o.value) === String(v))[0];
+          return hit ? (hit.effect || hit.label) : String(v);
+        }).join(' ');
+      }
+      const hit = (spec.options||[]).filter(o => String(o.value) === String(value))[0];
+      if(!hit) return '⚠️ 当前值 ' + String(value) +
+        ' 不在任何档位里（出厂值可能落在档位之间），保存前请选一个档位。';
+      return hit.effect || hit.label;
+    },
+    traitLabel(name, value){
+      const spec = (this.presetMeta.trait_specs||[]).filter(s => s.name === name)[0];
+      if(!spec) return String(value);
+      if (spec.kind === 'multi'){
+        const arr = Array.isArray(value) ? value : (value ? [value] : []);
+        if (!arr.length) return '—';
+        return arr.map(v => {
+          const hit = (spec.options||[]).filter(o => String(o.value) === String(v))[0];
+          return hit ? hit.label : String(v);
+        }).join('、');
+      }
+      const hit = (spec.options||[]).filter(o => String(o.value) === String(value))[0];
+      return hit ? hit.label : String(value);
+    },
+    dirtyName(f){
+      return {system_prompt:'人格提示词', traits:'性格 10 维', tts_voice:'音色'}[f] || f;
+    },
+    actionName(a){ return {update:'修改', reset:'恢复默认', archive:'下架'}[a] || a; },
+    diffName(f){
+      if(f.indexOf('traits.') === 0){
+        const spec = (this.presetMeta.trait_specs||[])
+          .filter(s => s.name === f.slice(7))[0];
+        return (spec ? spec.label : f.slice(7));
+      }
+      return {system_prompt:'人格提示词', tts_voice:'音色', name:'名称',
+              description:'简介', soft_guardrails:'家属额外要求',
+              archived_at:'下架时间'}[f] || f;
+    },
+    prettyDiff(a){
+      const d = a.diff || {};
+      return Object.keys(d).map(k => {
+        const it = d[k] || {};
+        return '· ' + this.diffName(k) + '\n    原：' + JSON.stringify(it.from) +
+               '\n    新：' + JSON.stringify(it.to);
+      }).join('\n') || '（无明细）';
+    },
+    async loadPresetMeta(){
+      const r = await this.api('/api/admin/presets/meta');
+      if(r) this.presetMeta = r;
+    },
+    async loadPresets(){
+      const r = await this.api('/api/admin/presets');
+      if(r) this.presets = r.presets || [];
+    },
+    openPreset(p){
+      // 深拷贝：直接改列表项会让"取消"也生效（Vue 响应式对象被就地改写）
+      this.pEdit = JSON.parse(JSON.stringify(p));
+      this.pEdit.traits = this.pEdit.traits || {};
+      this.pEdit.guardrails_soft = this.pEdit.guardrails_soft || [];
+      Object.assign(this.pEdit, this.splitVoice(this.pEdit.tts_voice));
+      this.pEditBox = true;
+    },
+    // 新建预设（2026-10-19 用户报「只有一个人格，无法新增」）。
+    // 缺省值全部取 meta 下发的 defaults（= 服务端 catalog 出厂值），
+    // 不从零填 10 个性格档位 —— 从零填的结果通常是半途而废。
+    // ⚠️ id 置 null + isNew 标记：savePreset 据此走 POST 而不是 PATCH，
+    // previewPreset 据此禁用（编译需要一行已存在的库内数据做基底）。
+    openNewPreset(){
+      const d = (this.presetMeta && this.presetMeta.defaults) || {};
+      this.pEdit = {
+        id: null,
+        isNew: true,
+        name: '',
+        description: '',
+        system_prompt: d.system_prompt || '',
+        tts_voice: d.tts_voice || '',
+        traits: Object.assign({}, d.traits || {}),
+        guardrails_soft: [],
+        guardrails_hard: [],
+        bound_device_count: 0,
+        derived_role_count: 0,
+      };
+      Object.assign(this.pEdit, this.splitVoice(this.pEdit.tts_voice));
+      this.pEditBox = true;
+    },
+    closePreset(){ this.pEditBox = false; this.pEdit = null; },
+    // 点遮罩关弹窗：只在「mousedown 与 click 都落在遮罩自身」时关闭。
+    // ⚠️ 为什么不能直接 @click.self="xxx=null"：
+    // 1) 在弹窗外遮罩上按下、拖进输入框选中文字、松开 —— mouseup 冒泡到 mask，
+    //    .self 成立 ⇒ 弹窗被误关（用户报「选中字符串界面就消失」）。
+    // 2) Ctrl/Alt+点击也走 click；鼠标位置若在弹窗主体外就会误关。
+    // 修法：记 mousedown 的时间戳（且必须是 self，防止从弹窗内拖出松开），
+    // click 时再验 self + 修饰键 + 「约 700ms 内的短点击」——超时视为拖拽选中。
+    maskClose(which, e){
+      if (e.ctrlKey || e.altKey || e.shiftKey) return;      // 复制粘贴/多选不关
+      const downAt = this.maskDownAt; this.maskDownAt = 0;
+      if (!downAt || Date.now() - downAt > 700) return;     // 拖拽选中不关
+      if (which === 'pBox') this.pBox = null;
+      else if (which === 'aBox') this.aBox = null;
+      else if (which === 'pPreview') this.pPreview = null;
+      else if (which === 'pEditBox') this.closePreset();
+    },
+    toggleSoft(id, on){
+      const list = this.pEdit.guardrails_soft;
+      const i = list.indexOf(id);
+      if(on && i < 0) list.push(id);
+      if(!on && i >= 0) list.splice(i, 1);
+    },
+    // 软约束走**独立端点**：整体覆写会让"忘带这个字段 = 全部清空"成为可能，
+    // 而且它需要独立的审计条目（见 admin_presets.py 的模块注释）。
+    async persistSoft(){
+      const remote = this.presets.filter(p => p.id === this.pEdit.id)[0];
+      const remoteSoft = (remote && remote.guardrails_soft) || [];
+      const mine = this.pEdit.guardrails_soft || [];
+      const added = mine.filter(x => remoteSoft.indexOf(x) < 0);
+      const removed = remoteSoft.filter(x => mine.indexOf(x) < 0);
+      for(const id of added){
+        await this.api('/api/admin/presets/'+this.pEdit.id+'/soft-guardrails',
+          {method:'POST', body:JSON.stringify({guardrail_id:id, enabled:true})});
+      }
+      for(const id of removed){
+        await this.api('/api/admin/presets/'+this.pEdit.id+'/soft-guardrails',
+          {method:'POST', body:JSON.stringify({guardrail_id:id, enabled:false})});
+      }
+    },
+    async previewPreset(){
+      // 新建态没有 id，/preview 是按 id 取行编译的 —— 按钮已禁用，这里是兜底
+      if (!this.pEdit || this.pEdit.isNew || !this.pEdit.id) return;
+      try{
+        const r = await this.api('/api/admin/presets/'+this.pEdit.id+'/preview', {
+          method:'POST',
+          body: JSON.stringify({name:this.pEdit.name, description:this.pEdit.description,
+                                system_prompt:this.pEdit.system_prompt,
+                                tts_voice:this.pEdit.tts_voice, traits:this.pEdit.traits})
+        });
+        if(r) this.pPreview = r;
+      }catch(e){ this.err = e.message; }
+    },
+    async savePreset(){
+      const isNew = !!this.pEdit.isNew;
+      const n = this.pEdit.bound_device_count || 0;
+      // 保存是"影响他人但可秒回滚"→ 只在N>0 时确认（N=0 时确认框是纯噪音，
+      // 而噪音确认框会训练运营闭眼点确定，那才是真风险）。
+      if(n > 0 &&
+         !confirm('保存后立即对 ' + n + ' 台设备生效，确定？')) return;
+      // 与 saveAvatar 同一套收敛：__custom__ 是前端占位符，绝不能进库
+      if (this.pEdit.tts_voice === '__custom__' && !(this.pEdit.tts_voice_custom||'').trim()){
+        this.err = '音色选了「其他」但没填音色名。请填写，或改选一个预置音色。';
+        return;
+      }
+      if (!(this.pEdit.name||'').trim()){
+        this.err = '请填写预设名称 —— 它是家属在 APP 里看到的那一行。';
+        return;
+      }
+      // 多选维度（kind:"multi"，目前只有 topic_scope）不允许空数组：
+      // 空列表等于"什么话题都不许聊"，后端会 400，而运营看到的只有"保存失败"。
+      // 拦在这里，把"哪一维、为什么"直接说清楚。
+      const multiSpec = (this.presetMeta.trait_specs||[]).filter(s => s.kind === 'multi')
+        .filter(s => {
+          const v = (this.pEdit.traits||{})[s.name];
+          return !Array.isArray(v) || !v.length;
+        })[0];
+      if (multiSpec){
+        this.err = '「' + multiSpec.label + '」至少要选一项';
+        return;
+      }
+      const voice = this.resolveVoice(this.pEdit.tts_voice, this.pEdit.tts_voice_custom);
+      this.presetBusy = true; this.err = '';
+      try{
+        if (isNew){
+          // 新建（2026-10-19 用户报「无法新增多个人格预设」）。
+          // ⚠️ 只提交这 5 个字段：归属类字段（record_type/owner_id/parent_id/kind）
+          // 服务端 schema 用 extra="forbid" 一律拒（422），前端**连传的入口都不给** ——
+          // 创建入口不该有能力决定"这行归谁"，那是 P0 安全边界。
+          // ⚠️ POST 必须写**带尾斜杠**的 /api/admin/presets/：集合路由挂在 "/"
+          // （GET+POST 同路径，见 admin_presets.py 集合端点注释），不带斜杠的
+          // POST 会吃一个 307。GET 反而继续用不带斜杠的 /api/admin/presets ——
+          // 那是 2026-10-18 Mixed Content 事故的被测路径，smoke_proxy_headers
+          // 的 C 组整组都指着它，不能为了"好看"把守卫对象删掉。
+          const r = await this.api('/api/admin/presets/', {
+            method:'POST',
+            body: JSON.stringify({
+              name: this.pEdit.name.trim(),
+              description: this.pEdit.description || '',
+              system_prompt: this.pEdit.system_prompt || '',
+              tts_voice: voice,
+              traits: this.pEdit.traits || {}
+            })
+          });
+          // api() 在 401 时返回 null（已被登出），此时什么都不该继续做
+          if(!r) return;
+          // 关键：把新 id 写回 pEdit，下面的 persistSoft 才能对着它逐项勾软约束
+          this.pEdit.id = r.id;
+          this.pEdit.isNew = false;
+        }
+        else {
+          await this.api('/api/admin/presets/'+this.pEdit.id, {
+            method:'PATCH',
+            body: JSON.stringify({name:this.pEdit.name, description:this.pEdit.description,
+                                  system_prompt:this.pEdit.system_prompt,
+                                  tts_voice:voice, traits:this.pEdit.traits})
+          });
+        }
+        await this.persistSoft();
+        this.pEditBox = false; this.pEdit = null;
+        await this.loadPresets();
+      }catch(e){ this.err = e.message; }
+      finally{ this.presetBusy = false; }
+    },
+    async resetPreset(p){
+      // 无条件二次确认：恢复出厂是**破坏性写入**，把运营之前的全部调整抹掉。
+      if(!confirm('将把「人格提示词 / 性格 10 维 / 音色」恢复为出厂默认。\n' +
+                  '已经派生出去的角色是独立副本，不会跟着变。\n确定恢复？')) return;
+      try{
+        await this.api('/api/admin/presets/'+p.id+'/reset', {method:'POST', body:'{}'});
+        await this.loadPresets();
+      }catch(e){ this.err = e.message; }
+    },
+    async archivePreset(p){
+      // 无条件二次确认：下架是结构性变化（预设不再出现在用户可选列表里）。
+      if(!confirm('下架后该预设不再出现在用户的可选列表里。\n确定下架？')) return;
+      try{
+        await this.api('/api/roles/'+p.id+'/archive', {method:'POST', body:'{}'});
+        await this.loadPresets();
+      }catch(e){ this.err = e.message; }
+    },
+    async openAudits(p){
+      this.auditBox = {id:p.id, name:p.name};
+      this.showDiff = {};
+      const r = await this.api('/api/admin/presets/'+p.id+'/audits?limit=50');
+      this.audits = r || [];
+    },
+
+    // -------- 展示辅助 --------
+    /* 管理后台的时间**一律按北京时间**显示（用户 2026-10-21 明确要求）。
+       口径分两层，别混：
+         · 用户端/设备端 —— 按**各自 IP 所在国家/地区**的时区显示
+           （见后端 app/geo.py 与 App 的 utils/time.ts），因为老人和家属
+           可能不在同一个国家；
+         · 管理端 —— 统一北京时间。管理员在中国，看系统日志、token 调用
+           流水、提醒回执时，多时区混排会让"几点出的问题"没法对齐，
+           统计也没法按天汇总。统一口径的唯一目的就是**可排查、可统计**。
+       为什么不用 d.getHours()/getFullYear()：那些是「管理员电脑的时区」，
+       出差/时区设错/英文系统都会让整页时间偏移 8 小时，而这时
+       "统一北京时间"就不成立了。所以先按偏移解析、再用 getUTC* 取值
+       （与运行环境时区无关）。中国自 1991 年起无夏令时，
+       Asia/Shanghai 恒等于 UTC+8，手算即等价。
+       ⚠️ 接口返回的串**带偏移**（后端 schemas.ORMBase 会按每一行自己的
+       tz 补上），所以跨时区的提醒实例也能正确换算到北京时间。 */
+    /* 一条提醒可能带多味药（服务端 reminders.medicines，老数据已派生）。
+       做成方法而不是模板里内联 map：模板里的箭头函数参数会被前端卫生检查
+       当成"孤儿引用"（L2），而且这一行展示口径要与 user.html 的 medText 一致。 */
+    medText(r){
+      const list = (r && r.medicines) || [];
+      if (!list.length) return '';
+      return list.map(m => (m.dose ? (m.name || '') + ' ' + m.dose : (m.name || '')))
+                 .filter(Boolean).join(' · ');
+    },
+    fmt(v){
+      if (!v) return '—';
+      let s = String(v).trim();
+      // "2026-10-21 14:00:00" → ISO（Safari 不认空格分隔）
+      if (s.includes(' ') && !s.includes('T')) s = s.replace(' ', 'T');
+      // 裸串按「北京墙上时间」补齐（本项目 naive 串的语义，见 schemas.LOCAL_WALL_FIELDS）
+      if (!/[zZ]$|[+-]\d{2}:?\d{2}$/.test(s)) s += '+08:00';
+      const d = new Date(s);
+      if (isNaN(d.getTime())) return v;
+      const b = new Date(d.getTime() + 8 * 60 * 60 * 1000);
+      const p = n => String(n).padStart(2,'0');
+      return b.getUTCFullYear()+'-'+p(b.getUTCMonth()+1)+'-'+p(b.getUTCDate())
+        +' '+p(b.getUTCHours())+':'+p(b.getUTCMinutes());
+    },
+    /* 柱子高度百分比：**必须按本图表自己的数据集归一化**。
+       旧实现用 this.stat.series 当基准，token 页 stat 通常为 null ⇒ max=1 ⇒
+       柱高 = 8 + tokens*100 像素（几万 tokens 就是几百万像素），
+       从 120px 容器里向上溢出、盖住 header 与导航。改为：基准取传入的 list，
+       返回 0..100 的百分比，由 CSS 的 track 承接，永远不越界。 */
+    barPct(v, list, key){
+      const arr = Array.isArray(list) ? list : [];
+      let max = 0;
+      for (const it of arr){
+        const n = Number(key ? (it && it[key]) : it) || 0;
+        if (n > max) max = n;
+      }
+      const n = Number(v) || 0;
+      if (max <= 0 || n <= 0) return 0;      // 0 值靠 .b 的 min-height:2px 保留可见
+      return Math.max(1, Math.round(n / max * 100));
+    },
+    /* 日期标签抽稀：30 天全显会挤成一团。按末尾对齐抽稀，保证最新一天总有标签。 */
+    dayLabel(list, i){
+      const arr = Array.isArray(list) ? list : [];
+      const d = arr[i] && arr[i].date;
+      if (!d) return '';
+      const step = Math.max(1, Math.ceil(arr.length / 12));
+      return ((arr.length - 1 - i) % step === 0) ? String(d).slice(5) : '';
+    },
+    typeName(t){ return ['服药','日程','喝水','运动','自定义'][t] || '自定义'; },
+    kindName(r){
+      const k = r.schedule_kind;
+      if (k===0) return '一次 '+ (r.once_date||'');
+      if (k===1) return '每天';
+      if (k===2) return '每周 ' + (r.weekdays||[]).map(w=>'一二三四五六日'[w-1]).join('');
+      if (k===3) return '每月 ' + (r.month_days||[]).join('、') + ' 号';
+      if (k===4) return '每 ' + r.interval_days + ' 天';
+      return '—';
+    },
+    stateName(s){ return ['待触发','已响铃','已确认','超时未确认','已跳过'][s] || '—'; },
+    stateClass(s){ return s===2?'ok':(s===3?'bad':(s===1?'warn':'')); },
+    /* 2026-10-27 两档置信度：语音确认=半置信（还要按键复核），
+       语音+按键=全置信。5 是 ConfirmMethod.VOICE_AND_BUTTON，
+       由服务端把同一条的 VOICE 与 BUTTON 两次回执合并得到。 */
+    methodName(m){ return ['—','语音确认','按键','手机端','自动','语音+按键确认'][m] || '—'; }
+  },
+  watch:{
+    curDeviceId(){ this.loadReminders(); },
+    // 表单一改就把上一次的报错清掉：报错停在原地会让人以为「我明明已经改对了，
+    // 它还说不对」，于是反复点保存。错误提示应当描述的是**上一次提交**的那个状态。
+    smtpForm: {
+      deep: true,
+      handler(){ if (this.smtpErr) this.smtpErr = ''; }
+    },
+    tab(t){
+      // 进入人格预设页时才拉数据（理由见 loadPersonas 的注释）
+      if(t === 'personas'){
+        this.loadPersonas().catch(e => { this.err = e.message; });
+      }
+      if(t === 'usage'){
+        this.loadUsage();
+      }
+      // 提醒页：设备筛选项来自 devices，进页面时数据可能已过期
+      //（比如管理员刚从工单里知道了新的设备名）。按需拉，不进 loadAll 的理由
+      // 与 personas 一致：loadAll 是登录后必跑的。
+      if(t === 'reminders'){
+        this.loadReminders();
+      }
+      // 就绪度按需拉：它是**当前配置的直接函数**，进页面就拉会与
+      // loadProviders() 争一次数据库，且管理员在别处改完配置再回来时反而是旧的。
+      if(t === 'providers'){
+        this.loadReadiness();
+        this.loadVoiceCatalog();
+      }
+      // 邮件配置按需拉：SMTP 密码是只写字段、GET 只给掩码，每次进页面重拉
+      // 既没新信息，又会把管理员正在输入的内容冲掉。
+      if(t === 'mail'){
+        this.loadSmtp();
+      }
+    }
+  },
+  async mounted(){
+    if (!this.token) return;
+    // token 在但 user 对象不在（如只清了一半 localStorage）：先补身份再决定渲染哪套界面
+    if (!this.user || !this.user.id){
+      try{
+        const me = await this.api('/api/auth/me');
+        if (me){
+          this.user = {username:me.username, id:me.id, is_admin:me.is_admin};
+          localStorage.setItem('elder_user', JSON.stringify(this.user));
+        }
+      }catch(e){ this.err = e.message; }
+    }
+    // 非管理员不拉任何管理数据（loadProviders 等会 403，红条只会吓到人）；
+    // 他们的界面在 /，这里只显示横幅。
+    if (this.isAdmin) this.loadAll().catch(e => { this.err = e.message; });
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

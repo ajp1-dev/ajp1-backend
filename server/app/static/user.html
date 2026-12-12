@@ -1,0 +1,2694 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>老人陪伴提醒助手 · 用户端</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --panel:#ffffff; --line:#e3e8ef; --text:#1f2937; --muted:#6b7280;
+    --brand:#2563eb; --brand-soft:#eff6ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  #app{max-width:1180px;margin:0 auto;padding:20px 16px 60px}
+  h1{font-size:19px;margin:0}
+  h2{font-size:16px;margin:0 0 12px}
+  .muted{color:var(--muted)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+        padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .row>*{margin:0}
+  header.bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+  nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  nav button{border:1px solid var(--line);background:var(--panel);border-radius:20px;
+        padding:6px 16px;cursor:pointer;color:var(--text)}
+  nav button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  button{border:1px solid var(--line);background:var(--panel);border-radius:6px;
+        padding:6px 12px;cursor:pointer;color:var(--text);font-size:13px}
+  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  button.danger{color:var(--bad);border-color:#f3c7c7}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  input,select,textarea{border:1px solid var(--line);border-radius:6px;padding:6px 9px;
+        font-size:13px;background:#fff;color:var(--text);font-family:inherit}
+  textarea{width:100%;min-height:82px;resize:vertical}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+  .grid{display:grid;gap:10px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  /* 数字列右对齐（token 用量对账场景，位数对齐才可比） */
+  th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+  code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12px}
+  .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;
+       background:var(--brand-soft);color:var(--brand)}
+  .tag.ok{background:#e8f7ee;color:var(--ok)}
+  .tag.bad{background:#fdeaea;color:var(--bad)}
+  .tag.warn{background:#fdf3e3;color:var(--warn)}
+  /* 「子女代确认」用蓝色单独一类：它不是设备上的确认，也不是语音那种半置信，
+     需要一眼和「按键」「语音」区分开（三种方式三种颜色，见 methodClass）。 */
+  .tag.info{background:#e8f0fe;color:#1a56db}
+  .kpi{background:var(--brand-soft);border-radius:var(--radius);padding:12px}
+  .kpi .n{font-size:24px;font-weight:700;color:var(--brand);line-height:1.2}
+  .kpi .l{font-size:12px;color:var(--muted)}
+  .bars{display:flex;align-items:flex-end;gap:6px;height:120px;padding-top:8px}
+  .bars .b{flex:1;background:var(--brand);border-radius:4px 4px 0 0;min-height:2px;position:relative}
+  .bars .x{text-align:center;font-size:11px;color:var(--muted);margin-top:4px}
+  .err{background:#fdeaea;color:var(--bad);padding:8px 12px;border-radius:6px;margin-bottom:10px}
+  /* 成功/中性提示条：与 .err 同形不同色。为什么要单独一条而不是复用 err ——
+     "操作成功了"和"操作失败了"必须一眼分得开，红色条里写"已应用"会被当成失败。 */
+  .okbar{background:#e8f7ee;color:var(--ok);padding:8px 12px;border-radius:6px;margin-bottom:10px}
+  .mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;
+        align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto}
+  .modal{background:#fff;border-radius:12px;padding:18px;width:100%;max-width:720px}
+  .close{float:right;border:none;background:none;font-size:20px;cursor:pointer;color:var(--muted)}
+  .empty{padding:20px;text-align:center;color:var(--muted)}
+  /* 操作历史里「删除」那一行：用户翻历史十有八九是找"我删过什么"，
+     一条红左边框比任何颜色标签都先被看见。 */
+  .audit-del{border-left:3px solid var(--bad);background:#fffafa}
+  /* ---- 角色性格档位按钮组（与 /api/roles/traits 下发的 options 一一对应）---- */
+  .bands{display:flex;gap:6px;flex-wrap:wrap}
+  .bands button{font-size:12px;padding:5px 11px}
+  .bands button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  .traitrow{display:grid;grid-template-columns:78px 1fr;gap:8px;align-items:start;
+        padding:7px 0;border-bottom:1px dashed var(--line)}
+  .traitrow .dim{font-size:13px;padding-top:5px}
+  .traitrow .eff{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+  @media(max-width:820px){.g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ============================ 登录 / 注册 ============================ -->
+  <!-- 注册走 POST /api/auth/register（无鉴权）。页面以登录为主，底部一句
+       「还没有账号？注册」切到注册态；注册成功后直接拿用户名密码调登录接口
+       换取 token 进入主体，不让用户再输一遍。
+       ⚠️ 服务端未来可能加「是否开放公开注册」的开关并返 403/404，
+       这里统一翻译成一句人话，不做堆栈、不白屏。 -->
+  <div v-if="!token" class="card" style="max-width:380px;margin:80px auto">
+    <h2>{{regMode ? '注册新账号' : '登录用户端'}}</h2>
+    <div v-if="err" class="err" id="lerr">{{err}}</div>
+
+    <template v-if="!regMode">
+      <label>用户名</label>
+      <input id="lu" v-model="loginForm.username" style="width:100%;margin-bottom:10px" @keyup.enter="doLogin" />
+      <label>密码</label>
+      <input id="lp" v-model="loginForm.password" type="password" style="width:100%;margin-bottom:14px" @keyup.enter="doLogin" />
+      <button id="lb" class="primary" style="width:100%" :disabled="busy" @click="doLogin">登 录</button>
+      <div style="margin-top:12px;text-align:center">
+        <a href="#" id="toReg" @click.prevent="switchReg(true)" style="font-size:13px">还没有账号？注册</a>
+      </div>
+
+      <!-- 「忘记用户名」求助块 —— 必须放在**登录卡内**，不能只放在登录后的主体里。
+           理由：忘记用户名的人一定处于未登录态（登不进原账户 ⇒ token 为空），
+           他打开的页面上只有这张登录卡。把求助信息写在登录后的主体里，
+           等于对唯一需要它的人完全不可见 —— 而这是「设备被永久锁在原账户上」
+           唯一的人工救命通道。
+           邮箱沿用 supportEmail（来自 GET /api/support-contact，mounted 时
+           无条件先取一次）；取不到（后端返回空串或请求失败）就退化成纯文字，
+           **不显示 mailto、不报错、不白屏**。
+           文案面向老人子女，不出现接口名/状态码等技术术语。 -->
+      <div id="loginHelp" style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)">
+        <!-- 标题与登录后那张详细求助卡（#loginHelpFull）保持**逐字一致**：
+             验收判据是在渲染后的可见 DOM 里断言这句话，若两处措辞不同，
+             同一句断言在"未登录"和"已登录"两种状态下会一个通一个不通。 -->
+        <div style="font-size:13px;font-weight:600;margin-bottom:4px">忘记用户名、解绑不了设备？</div>
+        <p class="muted" style="font-size:12px;margin:0 0 6px">
+          忘记用户名就没法登录，也就看不到自己家的设备。这种情况<b>只能请平台管理员帮忙解绑</b>。
+          解绑是<b>立即生效</b>的：从这一刻起，<b>这台设备已经不属于任何账户</b>。
+          如果您看到它<b>还在说话</b>，也不代表没解绑成功 —— 设备要等到下次重新连线才会被拒绝，
+          所以请直接<b>把设备的电源拔掉、等几秒再插上</b>；设备重新启动并联网后稍等片刻，
+          屏幕上才会出现新的激活码，再用新账号就能把设备加回来，原来的提醒和记录都还在。
+          如果超过一分钟屏幕上还是什么都没有，<b>把电源再拔一次</b>就好。
+          <!-- 为什么必须写「拔电源」这个动作：解绑后设备**不会自动重新出码**。
+               取码循环拿到「服务端说已绑定」就 break（elder_bind_guide.cc:333-338），
+               已绑定设备此后没有任何周期取码；CheckNewVersion() 只在开机调一次；
+               WS 被拒也不会自动重启；Display::ShowNotification 是只打日志的空桩。
+               所以家属站在设备旁边只会看到"它突然不吱声了、屏幕没变"。
+               写「请重启设备」不够——老人家属不一定知道怎么重启，拔插头才是明确动作。 -->
+        </p>
+        <p class="muted" style="font-size:12px;margin:0 0 6px">
+          <template v-if="supportEmail">
+            给平台管理员发邮件：<a id="loginHelpMail" :href="'mailto:'+supportEmail">{{supportEmail}}</a>
+          </template>
+          <template v-else>
+            请联系平台管理员（邮箱请向当初帮您装设备的家人或服务人员索取）。
+          </template>
+        </p>
+        <!-- 要用户报什么：**不是**机身标签上那串硬件地址。
+             管理员是按「账户 → 该账户下的设备 → 解绑」找的，不是按设备找账户；
+             而那串硬件地址设备屏幕不显示（elder_bind_guide.cc:303 只上屏激活码）、
+             标签上有没有印在仓库里也查无依据、管理后台的设备搜索框
+             （index.html:227 的 devFilter）只认「名称 / 设备标识」、**不认激活码**。
+             所以要求用户提供它 = 把求助门槛设在他够不到的地方，家属只能乱填或放弃。
+             这一版改成三个他一定答得上的问题：原来的用户名/邮箱、他给设备起的名字、
+             大概什么时候绑的。标签那一段必须写成条件句（「如果…也请」），
+             不能写成「标签上有」—— 那是我们没做到的事，写成就等于承诺。 -->
+        <p class="muted" style="font-size:12px;margin:0 0 4px">
+          写信时请尽量写清三件事：① 您原来注册用的<b>用户名或邮箱</b>（记不全也没关系，把想得起来的部分写上就行）；
+          ② 这台设备<b>叫什么名字</b>（就是您在家里的叫法，比如「客厅那台」）；③ 大概是什么时候绑定的。
+        </p>
+        <p class="muted" style="font-size:12px;margin:0">
+          如果设备背面或底部贴着标签、上面有一串像 aa:bb:cc:dd:ee:ff 这样的字符，也请一起写上。
+          屏幕上如果有一串 7 位数字，那是激活码，管理员凭它找不到设备，可以不写。
+        </p>
+      </div>
+    </template>
+
+    <template v-else>
+      <label>用户名（3-64 位，登录时用）</label>
+      <input id="ru" v-model="regForm.username" style="width:100%;margin-bottom:10px" />
+      <label>昵称（选填，机器人称呼你用的名字）</label>
+      <input id="rn" v-model="regForm.nickname" style="width:100%;margin-bottom:10px" placeholder="留空则与用户名相同" />
+      <label>密码（至少 6 位）</label>
+      <input id="rp" v-model="regForm.password" type="password" style="width:100%;margin-bottom:10px" />
+      <label>确认密码</label>
+      <input id="rp2" v-model="regForm.password2" type="password" style="width:100%;margin-bottom:10px"
+             @keyup.enter="doRegister" />
+      <div class="grid g2" style="margin-bottom:14px">
+        <div><label>手机（选填）</label><input id="rph" v-model="regForm.phone" style="width:100%" /></div>
+        <div><label>邮箱（选填，找回与工单回复用）</label><input id="rem" v-model="regForm.email" style="width:100%" /></div>
+      </div>
+      <button id="rb" class="primary" style="width:100%" :disabled="busy" @click="doRegister">注册并登录</button>
+      <div style="margin-top:12px;text-align:center">
+        <a href="#" id="toLogin" @click.prevent="switchReg(false)" style="font-size:13px">已有账号？登录</a>
+      </div>
+    </template>
+
+    <p class="muted" style="margin-top:12px;font-size:12px">
+      不装手机 APP 也能在浏览器里完成全部操作：绑定设备、设置提醒、提交工单。
+      平台管理员请访问 <a href="/admin">管理后台</a>。
+    </p>
+  </div>
+
+  <!-- ============================ 主体 ============================ -->
+  <template v-else>
+    <header class="bar">
+      <div>
+        <h1>老人陪伴提醒助手 · 用户端</h1>
+        <div class="muted" style="font-size:12px">管理您家的设备、提醒、记忆与人格</div>
+      </div>
+      <div class="row">
+        <a v-if="user.is_admin" href="/admin" style="font-size:12px">管理后台</a>
+        <span class="muted" style="font-size:12px">{{user.username}}</span>
+        <!-- 账户设置（改密码 / 换邮箱）放弹窗而不是新增 tab：tab 已经 9 个，
+             再多一行就看不过来了，而这两项都属于低频的「顺手改一下」操作。 -->
+        <button id="acctBtn" @click="openAccount">账户设置</button>
+        <button @click="logout">退出</button>
+      </div>
+    </header>
+
+    <nav>
+      <button v-for="t in tabs" :key="t.k" :class="{on:tab===t.k}" @click="tab=t.k">{{t.n}}</button>
+    </nav>
+
+    <div v-if="err" class="err">{{err}}</div>
+    <div v-if="flash" class="okbar">{{flash}}</div>
+
+    <!-- ---------------------- 我的设备 ---------------------- -->
+    <section v-if="tab==='devices'">
+      <!-- 这里曾有一个「添加设备」表单（填 eFuse MAC + 名称 → POST /api/devices）。
+           2026-10-30 删掉：它和下面「输入激活码绑定设备」**结果完全重复**
+           （两者都只是建一行 Device 并把 owner_id 设成当前用户），但凭证是
+           硬件 MAC —— 而设备屏幕只显示 7 位激活码（elder_bind_guide.cc:303），
+           机身标签印没印这串地址在仓库里查无依据，本页帮助区自己也写着
+           「要求用户提供它 = 把求助门槛设在他够不到的地方」。
+           于是那块表单在正常流程里**没人填得出来**，只会让人以为有两套流程。
+           而且它比激活码路径少了三件事：不作废同设备残留的码、不返回设备 token、
+           没有归属保护（已登记就直接 400，连"这行是别人不要的空壳"都救不回来）。
+           后端 POST /api/devices 保留（QA 脚本用它造测试设备），只是不再暴露给用户。
+           ⚠️ 以后要加"按 MAC 预登记"，应该做成管理端功能，不要放回用户端。 -->
+
+      <!-- 激活码绑定：设备屏幕显示 7 位码（OTA 下发），用户在本页输入即可完成绑定，
+           绑定后设备归到当前账号名下，随即出现在下方「我的设备」列表。
+           通用码场景下设备还没登记，用可选的「设备标识」现场建档。
+           ⚠️ 本页**不提供**「生成激活码」按钮：码的唯一来源是设备屏幕。
+           服务端对已绑定设备不再发码（POST /api/devices/{pk}/code → 409），
+           在这里放按钮只会让用户点到一条报错。 -->
+      <div class="card">
+        <h2>输入激活码绑定设备</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          让设备屏幕显示 <b>7 位数字激活码</b>，在本页输入即可完成绑定。
+          多输的短横线（<code>123-4567</code>）或空格会被自动忽略。
+        </p>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          激活码 <b>10 分钟内有效</b>，过期后设备会自动换一枚新码，照着屏幕重输即可。
+          「设备标识」不用手填 —— 绑定时会按设备自报的 MAC 自动建档。
+        </p>
+        <div class="row">
+          <div><label>激活码</label>
+            <input id="bdCode" v-model="bindForm.code" placeholder="123-4567" maxlength="9"
+                   style="width:220px" @keyup.enter="bindDeviceByCode" /></div>
+          <div><label>设备标识（设备未登记时必填）</label>
+            <input id="bdDevId" v-model="bindForm.device_id" placeholder="留空表示该设备已登记" style="width:220px" /></div>
+          <div><label>备注名称（选填）</label>
+            <input id="bdAlias" v-model="bindForm.alias" placeholder="客厅陪伴助手" style="width:180px" /></div>
+          <button id="bdBtn" class="primary" :disabled="busy" @click="bindDeviceByCode">绑定到我的账号</button>
+        </div>
+        <div v-if="bindMsg" class="muted" style="font-size:12px;margin-top:8px;color:var(--ok)">{{bindMsg}}</div>
+      </div>
+
+      <!-- 「忘记用户名」求助通道：这是唯一能救回一台被锁在原账户上的设备的路径。
+           为什么必须写在页面上而不是只写在后端报错里：走投无路的用户根本到不了
+           那条报错（他登不进原账户，连设备列表都看不到）。 -->
+      <div class="card" id="loginHelpFull">
+        <h2>忘记用户名、解绑不了设备？</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">
+          忘记注册时的用户名 ⇒ 登不进原账户 ⇒ 网页和 APP 里都看不到那台设备，
+          也就无法自行解绑。这时<b>只能由平台管理员代为解绑</b>：
+        </p>
+        <ol style="margin:0;padding-left:20px;font-size:13px;line-height:1.9">
+          <li>用<b>注册时留的邮箱</b>发邮件给平台管理员<span v-if="supportEmail">：<a :href="'mailto:'+supportEmail">{{supportEmail}}</a></span>。</li>
+          <!-- 要报什么：**不是**必填的设备硬件地址。
+               管理员是按账户找人的（用户名 → 该账户下的设备 → 解绑），不是按设备找账户；
+               而那串硬件地址设备屏幕不显示、标签上有没有印查无依据，
+               管理后台的设备搜索（index.html:227 的 devFilter）也不认激活码。
+               所以这里只问三件他一定答得上来的事；标签上的那串字符写成"顺手一起写上"，
+               不是必填 —— 写成必填就是把门槛设在用户够不到的地方。
+               与未登录登录卡 #loginHelp 的口径保持一致，否则同一个人在两种登录状态下
+               会看到互相矛盾的话术。 -->
+          <li>邮件里写明三件事：① 原来注册用的<b>用户名或邮箱</b>（记不全也没关系，能想起多少写多少）；
+              ② 你给这台设备起的<b>名字</b>（比如「客厅那台」）；③ 大概是什么时候绑定的。</li>
+          <li>如果设备背面或底部贴着标签、上面有一串像 aa:bb:cc:dd:ee:ff 这样的字符，
+              <b>顺手一起写上就行</b>（不是必填）。屏幕上那串 7 位数字是激活码，凭它找不到设备，可以不写。</li>
+          <li>管理员在后台解绑后，<b>请把设备的电源拔掉、等几秒再插上</b>；
+              设备重新启动并联网后稍等片刻，屏幕上才会出现新的激活码
+              （<b>不会自己出现</b>，也不用反复操作），然后你可以用<b>新账户</b>把它重新绑定。
+              如果超过一分钟还是什么都没有，<b>把电源再拔一次</b>即可。
+              <b>如果解绑后这台设备还在说话</b>，那不是没解绑成功：解绑已经立即生效、
+              这台设备不再归你管，只是它要等到下次重新连线才会被拒绝。
+              屏幕不会显示任何提示，这是<b>预期现象，不是坏了</b>。</li>
+        </ol>
+        <p class="muted" style="font-size:12px;margin:8px 0 0">
+          解绑只清掉「这台设备归谁」，<b>提醒与历史记录都会保留</b>，不会因为换账户而丢失。
+        </p>
+      </div>
+      <!-- 配网引导：固件本身自带浏览器配网（未配网时自建热点 + 强制门户，
+           屏幕上直接打出热点名与网址），所以这里只写操作说明、不发任何请求——
+           配网页面跑在设备自己的 192.168.4.1 上，与本服务不同源，从这里跳转也访问不到。
+           不新增 tab / 弹窗：tab 已经 9 个，且配网是一次性动作，不是日常操作。 -->
+      <div class="card">
+        <h2>给设备配网（连上家里 Wi-Fi）</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          设备第一次使用、或者换了家里的 Wi-Fi 时需要配网。<b>不需要安装 APP</b>：
+          设备会自己开一个 Wi-Fi 热点，用手机或电脑的浏览器就能配完。
+        </p>
+        <ol style="margin:0;padding-left:20px;font-size:13px;line-height:1.9">
+          <li>给设备通电、进入配网模式，<b>屏幕上会显示一个热点名和一个网址</b>
+              （热点名形如 <code>XiaoZhi-A1B2</code>，网址一般是 <code>http://192.168.4.1</code>）。</li>
+          <li>打开手机或电脑的 Wi-Fi 设置，连上屏幕显示的那个热点（热点本身没有密码）。</li>
+          <li>打开浏览器，访问屏幕上显示的那个网址。</li>
+          <li>在打开的页面里选择家里的 Wi-Fi 名称，输入 Wi-Fi 密码并提交。</li>
+          <li>配网成功后<b>设备会自动重启</b>，重启后就连上家里的 Wi-Fi 了 ——
+              回到本页用激活码把它绑定到你的账号。</li>
+        </ol>
+        <p class="muted" style="font-size:12px;margin:10px 0 0">
+          配网页面打不开的话：多数手机连上这类热点后会<b>自动弹出配网提示</b>（强制门户），
+          点开即可；没有弹出就手动在浏览器地址栏输入 <code>192.168.4.1</code>。
+          还是不行，就确认一下手机/电脑连的确实是设备热点、而不是家里的 Wi-Fi，然后给设备断电重来一次。
+        </p>
+      </div>
+      <div class="card">
+        <h2>我的设备</h2>
+        <!-- 同步时延告知（2026-11-01 用户要求）。
+             这张表里的「形象」「人格角色」两列改的是 devices 行，设备要等
+             心跳才拿到；而人格与音色是服务端每次会话现读的。 -->
+        <div class="muted" style="font-size:12px;line-height:1.7;margin:0 0 8px">
+          切换形象 / 角色后，设备最长约 <b>5 分钟</b>自动获取生效；
+          唤醒设备进入对话可立即生效。
+        </div>
+        <table v-if="devices.length">
+          <thead><tr><th>名称</th><th>标识</th><th>状态</th><th>硬件型号</th><th>固件版本</th><th>时区</th><th>绑定时间</th><th>形象</th><th>人格角色</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="d in devices" :key="d.id">
+              <td>{{d.name}}</td>
+              <td><code>{{d.device_id}}</code></td>
+              <td><span class="tag" :class="d.online?'ok':''">{{d.online?'在线':'离线'}}</span></td>
+              <!-- 硬件型号：固件心跳上报（esp_chip_info 探测）。老固件/存量设备
+                   为空串 → 「未知」，下次心跳自动补全，不需要家属做任何事。
+                   固件版本：设备自报；未上报过 → 「未上报」。
+                   绑定时间：当前归属的起始时刻（重新绑定会更新）；存量 NULL
+                   → fmt() 返「—」，**不回落 created_at**（语义不同）。 -->
+              <td class="muted">{{d.hardware_model||'未知'}}</td>
+              <td class="muted">{{d.fw_version||'未上报'}}</td>
+              <!-- 设备时区（2026-11-03 用户要求）：提醒的钟点按**这个**时区执行。
+                   文案全部来自服务端（short 短版给这一格、hint 整句挂 title），
+                   前端一个字都不拼 —— 网页与 APP 各拼一遍必然漂移。
+                   ok=false（判不出来）时 short 是空串，显示「判不出」并说明原因，
+                   不显示红色错误：设备在 NAT 后面 / 刚出厂还没联过网都会这样。 -->
+              <td class="muted" style="font-size:12px"
+                  :title="(devTzMap[d.id]||{}).hint||''">
+                <template v-if="devTzMap[d.id] && devTzMap[d.id].short">{{devTzMap[d.id].short}}</template>
+                <template v-else-if="devTzMap[d.id]">判不出</template>
+                <span v-else class="muted">…</span>
+              </td>
+              <td class="muted">{{fmt(d.bound_at)}}</td>
+              <td>
+                <select :value="d.avatar_id||''" @change="applyAvatar(d,$event)">
+                  <option value="">未设置</option>
+                  <option v-for="a in avatars" :key="a.id" :value="a.id">{{a.name}}</option>
+                </select>
+              </td>
+              <td>
+                <!-- 绑定态直接读设备行自己的 agent_id —— 这是**唯一真源**。
+                     ⚠️ 这里曾用一个内存映射 agentBind[d.id] 记绑定态：接口其实
+                     成功了、库里也存住了，但那个映射只活在当前页面里、从不从
+                     接口回填，于是**每次刷新/重新登录都必然显示「未设置」**。
+                     用户看到的是「选了又丢」，重选一次又"好了"，直到下次刷新。
+                     更糟的是当时的注释写着「刷新后显示未设置就重选一次即可」
+                     —— 那等于把 bug 当成了使用说明。 -->
+                <select :value="d.agent_id||''" @change="bindAgent(d,$event)">
+                  <option value="">未设置</option>
+                  <option v-for="r in allRoles" :key="r.id" :value="r.id">{{r.name}}</option>
+                </select>
+              </td>
+              <td class="row">
+                <button class="danger" @click="removeDevice(d)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有设备，先在上面输入屏幕上的激活码完成绑定</div>
+      </div>
+    </section>
+
+
+    <!-- ---------------------- 提醒 ---------------------- -->
+    <section v-if="tab==='reminders'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>提醒规则</h2>
+          <div class="row">
+            <select v-model="curDeviceId">
+              <option v-for="d in devices" :key="d.id" :value="d.id">{{d.name}}</option>
+            </select>
+            <button class="primary" :disabled="!curDeviceId" @click="editReminder(null)">新增提醒</button>
+          </div>
+        </div>
+        <!-- 视图切换：当前提醒 / 操作历史。
+             为什么要有「历史」而不是只留列表：提醒现在是**软删除**，删掉的规则
+             仍留在库里。用户的原话是「即便提醒删除了，用户也能看到历史上的
+             提醒操作记录」—— 不给入口，那条数据对用户就等于不存在。
+             用现有 button 样式做分段切换，不引入组件库。 -->
+        <div class="row" style="margin:0 0 10px;align-items:center">
+          <button :class="rView==='list'?'primary':''" @click="switchRView('list')">当前提醒</button>
+          <button :class="rView==='history'?'primary':''" @click="switchRView('history')">操作历史</button>
+          <span class="muted" style="font-size:12px">
+            删除的提醒不会丢，都会留在「操作历史」里，可以查、也可以恢复
+          </span>
+        </div>
+
+        <template v-if="rView==='list'">
+          <table v-if="reminders.length">
+            <thead><tr><th>标题</th><th>类型</th><th title="提醒按设备所在时区的钟点响铃，不是按您手机的时区">时间（设备时区）</th><th>重复</th><th>确认</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="r in reminders" :key="r.id">
+                <td>
+                  {{r.title}}
+                  <!-- 逐味显示：一条提醒可以带多味药（如「降压药 1片 · 二甲双胍 0.5g」）。
+                       老数据由服务端派生（dose → 一味药），所以这里不需要再判 dose。 -->
+                  <div class="muted" style="font-size:12px" v-if="medText(r)">{{medText(r)}}</div>
+                  <div class="muted" style="font-size:12px">下次：{{fmt(r.next_fire_at)}}</div>
+                </td>
+                <td>{{typeName(r.rtype)}}</td>
+                <td>{{(r.times_of_day||[]).join(' ')}}</td>
+                <td>{{kindName(r)}}</td>
+                <td>{{(r.confirm_methods||[]).join('/')||'—'}}</td>
+                <td>
+                  <span class="tag" :class="r.enabled?'ok':''">{{r.enabled?'启用':'暂停'}}</span>
+                  <!-- 已删除的行仍然列出来（而不是直接消失）：让用户"看得见自己删过什么"，
+                       并且就地给一个恢复入口，不用先去历史里找。 -->
+                  <span class="tag bad" v-if="r.is_deleted">已删除</span>
+                </td>
+                <td class="row">
+                  <template v-if="r.is_deleted">
+                    <button class="primary" @click="restoreReminder(r)">恢复</button>
+                  </template>
+                  <template v-else>
+                    <button @click="editReminder(r)">编辑</button>
+                    <button @click="toggleReminder(r)">{{r.enabled?'暂停':'启用'}}</button>
+                    <button class="danger" @click="removeReminder(r)">删除</button>
+                  </template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-else class="empty">该设备还没有提醒规则</div>
+        </template>
+
+        <!-- 操作历史：后端 /api/reminders/audits 的流水（create/update/delete/
+             restore/toggle/confirm）。动作名、操作人、摘要全部由后端给中文
+             （action_label / via_label / summary）—— 前端不再拼一遍，
+             否则两处的措辞迟早不一致，而用户只会觉得"同一次操作有两个说法"。 -->
+        <template v-else>
+          <table v-if="rAudits.length">
+            <thead><tr><th>时间</th><th>动作</th><th>提醒</th><th>操作人</th><th>摘要</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="a in rAudits" :key="a.id" :class="a.action==='delete'?'audit-del':''">
+                <td class="muted" style="white-space:nowrap">{{fmt(a.created_at)}}</td>
+                <td><span class="tag" :class="auditTone(a)">{{a.action_label||a.action}}</span></td>
+                <td>{{a.title||'—'}}</td>
+                <td>{{auditActor(a)}}</td>
+                <td class="muted">{{a.summary}}</td>
+                <td>
+                  <button v-if="a.can_restore" class="primary"
+                          @click="restoreFromAudit(a)">恢复</button>
+                  <span v-else class="muted">—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-else class="empty">暂无操作记录</div>
+          <div class="row" style="justify-content:center;margin-top:10px" v-if="rAuditHasMore">
+            <button :disabled="rAuditLoading" @click="loadMoreAudits">
+              {{rAuditLoading?'加载中…':'加载更多'}}
+            </button>
+          </div>
+        </template>
+      </div>
+
+      <div class="card" v-if="curDeviceId">
+        <h2>最近回执</h2>
+        <table v-if="events.length">
+          <thead><tr><th>应触发</th><th>提醒内容</th><th>状态</th><th>确认方式</th><th>确认时间</th><th>备注</th></tr></thead>
+          <tbody>
+            <tr v-for="e in events" :key="e.id">
+              <td>{{fmt(e.due_at)}}</td>
+              <!-- reminder_title 由 GET /api/devices/{pk}/events join Reminder.title 填上。
+                   没有它，这张表只能说「08:00 已确认」，看不出是哪一种药。 -->
+              <td>{{e.reminder_title || '—'}}</td>
+              <td><span class="tag" :class="stateClass(e.state)">{{stateName(e.state)}}</span></td>
+              <td><span class="tag" :class="methodClass(e.confirm_method)">{{methodName(e.confirm_method)}}</span></td>
+              <td>{{fmt(e.confirmed_at)}}</td>
+              <td class="muted">{{e.note}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">暂无回执</div>
+      </div>
+
+      <div v-if="rBox" class="mask" @click.self="rBox=null">
+        <div class="modal">
+          <button class="close" @click="rBox=null">&times;</button>
+          <h2>{{rForm.id?'编辑提醒':'新增提醒'}}</h2>
+          <!-- 同步时延告知（2026-10-29 用户要求）。
+               为什么是 5 分钟：提醒由**设备本地**响，服务端新加的提醒要等设备
+               下次心跳才拿到，心跳周期 sync_interval_sec 默认 300 秒
+               （server/app/schemas.py）。写死成静态文案而不是按当前时间动态
+               判断 —— times_of_day 是**设备所在时区**的钟点，而浏览器在
+               家属所在时区，两边可能不同，动态判断会给出错误的红色警告。 -->
+          <div style="margin:10px 0 2px;padding:9px 12px;border-radius:8px;
+                      background:#fff7e6;border:1px solid #ffd591;
+                      color:#874d00;font-size:12px;line-height:1.7">
+            ⏱ <b>保存后最多需要 5 分钟才会同步到设备。</b>
+            提醒时间如果距离现在不足 5 分钟，这一次设备会<b>漏报</b>
+            —— 请把时间设在 5 分钟以后。
+          </div>
+          <!-- 设备时区告知（2026-11-03 用户要求）。
+               场景：手机在北美、设备在非洲、服务器在北京。家属填的"上午 8 点"
+               是按**设备**那个钟执行的，不说清楚他会以为是北美的 8 点。
+               文案 hint 由服务端拼（单一真源），这里只渲染 + 补一句换算。
+               devTz 为 null（还没查到 / 查失败）时整块不显示。 -->
+          <div v-if="devTz" style="margin:10px 0 2px;padding:9px 12px;border-radius:8px;
+                      background:#e6f4ff;border:1px solid #91caff;
+                      color:#003a8c;font-size:12px;line-height:1.7">
+            🌍 <b>提醒时间按设备所在时区生效。</b>
+            {{ devTz.hint }}
+            <template v-if="tzEquiv && devTz.offset_from_beijing_min !== 0">
+              您填的 {{ timesText }} 相当于<b>北京时间 {{ tzEquiv }}</b>。
+            </template>
+          </div>
+          <div class="grid g2">
+            <div><label>标题</label><input v-model="rForm.title" style="width:100%" /></div>
+            <div><label>类型</label>
+              <select v-model.number="rForm.rtype" style="width:100%">
+                <option :value="0">服药</option><option :value="1">日程</option>
+                <option :value="2">喝水</option><option :value="3">运动</option><option :value="4">自定义</option>
+              </select></div>
+            <div><label>播报文案（留空则读标题）</label><input v-model="rForm.speak_text" style="width:100%" /></div>
+            <!-- 老字段 dose：**保留**，不要删。存量提醒只有这一列（一条提醒一个
+                 剂量），删了输入框这些数据就再也编辑不了；旧版 APK 也只认它。
+                 新数据请用下面的「药物与剂量」列表。 -->
+            <div><label>备注 / 老剂量</label>
+              <input v-model="rForm.dose" style="width:100%" placeholder="1 片，饭后" />
+              <div class="muted" style="font-size:12px;margin-top:2px">
+                老数据用这一栏；新数据请用下面的药物列表
+              </div>
+            </div>
+          </div>
+
+          <!-- 一条提醒可以带多味药（2026-11-02）。为什么是「行编辑器」而不是
+               一个逗号分隔的文本框：药名和剂量是两个概念，混在一个串里既没法
+               校验长度，也没法逐条增删；老人吃的药是家属逐条确认的，界面必须
+               让"加一味 / 去掉一味"是一步操作。上限 4 味与服务端
+               schemas.MAX_MEDICINES 一致（超了接口直接 422）。 -->
+          <div style="margin-top:10px">
+            <label>药物与剂量（最多 4 种）</label>
+            <div v-for="(m, i) in (rForm.medicines || [])" :key="i"
+                 class="row" style="margin-bottom:6px">
+              <input v-model="m.name" maxlength="32" placeholder="药名，如 降压药"
+                     style="flex:1;min-width:140px" />
+              <input v-model="m.dose" maxlength="64" placeholder="剂量，如 1片 / 0.5g"
+                     style="flex:1;min-width:140px" />
+              <button @click="removeMedicine(i)">删除</button>
+            </div>
+            <div class="row">
+              <button :disabled="(rForm.medicines || []).length >= 4"
+                      @click="addMedicine">+ 添加一种药</button>
+              <span class="muted" style="font-size:12px"
+                    v-if="(rForm.medicines || []).length >= 4">
+                已达上限 4 种；再多请拆成两条提醒（如「早上的药」「晚上的药」）
+              </span>
+            </div>
+          </div>
+
+          <div class="grid g2" style="margin-top:10px">
+            <div><label>重复方式</label>
+              <select v-model.number="rForm.schedule_kind" style="width:100%">
+                <option :value="1">每天</option><option :value="2">每周指定几天</option>
+                <option :value="3">每月指定几号</option><option :value="4">每隔 N 天</option>
+                <option :value="0">指定日期一次</option>
+              </select></div>
+            <div><label>触发时刻（24h，逗号分隔，如 08:00, 20:00）</label>
+              <input v-model="timesText" style="width:100%" placeholder="08:00, 12:00, 18:00" /></div>
+          </div>
+
+          <div class="grid g3" style="margin-top:10px" v-if="rForm.schedule_kind===2">
+            <div><label>星期（1=周一）</label><input v-model="weekText" style="width:100%" placeholder="1,3,5" /></div>
+            <div><label>生效开始</label><input v-model="rForm.start_date" placeholder="2026-10-01" /></div>
+            <div><label>生效结束</label><input v-model="rForm.end_date" placeholder="2027-10-01" /></div>
+          </div>
+          <div class="grid g3" style="margin-top:10px" v-if="rForm.schedule_kind===3">
+            <div><label>每月几号</label><input v-model="monthText" style="width:100%" placeholder="1,15" /></div>
+            <div><label>生效开始</label><input v-model="rForm.start_date" placeholder="2026-10-01" /></div>
+            <div><label>生效结束</label><input v-model="rForm.end_date" placeholder="2027-10-01" /></div>
+          </div>
+          <div class="grid g3" style="margin-top:10px" v-if="rForm.schedule_kind===4">
+            <div><label>每隔天数</label><input v-model.number="rForm.interval_days" type="number" min="1" /></div>
+            <div><label>起始日期</label><input v-model="rForm.start_date" placeholder="2026-10-01" /></div>
+            <div><label>结束日期</label><input v-model="rForm.end_date" placeholder="2026-12-31" /></div>
+          </div>
+          <div class="grid g3" style="margin-top:10px" v-if="rForm.schedule_kind===0">
+            <div><label>日期</label><input v-model="rForm.once_date" placeholder="2026-10-15" /></div>
+          </div>
+
+          <div class="grid g3" style="margin-top:10px">
+            <div><label>需要确认</label>
+              <select v-model="rForm.require_confirm" style="width:100%">
+                <option :value="true">需要</option><option :value="false">不需要</option>
+              </select></div>
+            <div><label>未确认重复间隔（分钟）</label><input v-model.number="rForm.repeat_interval_min" type="number" /></div>
+            <div><label>超时升级（分钟）</label><input v-model.number="rForm.escalate_after_min" type="number" /></div>
+          </div>
+
+          <div style="margin-top:10px">
+            <label>允许的确认方式</label>
+            <div class="row">
+              <label style="display:flex;gap:4px;align-items:center">
+                <input type="checkbox" value="voice" v-model="rForm.confirm_methods" /> 语音</label>
+              <label style="display:flex;gap:4px;align-items:center">
+                <input type="checkbox" value="button" v-model="rForm.confirm_methods" /> 按键（长按3秒+30秒内短按）</label>
+              <label style="display:flex;gap:4px;align-items:center">
+                <input type="checkbox" value="app" v-model="rForm.confirm_methods" /> 手机端</label>
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:16px;justify-content:flex-end">
+            <button @click="rBox=null">取消</button>
+            <button class="primary" @click="saveReminder">保存</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 记忆管理 ---------------------- -->
+    <section v-if="tab==='memory'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>机器人记住的事</h2>
+          <button @click="loadMemory">刷新</button>
+        </div>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          记忆由机器人在聊天中自动整理。删掉某一条后，它不会再被提起。
+        </p>
+        <table v-if="memories.length">
+          <thead><tr><th>内容</th><th>分类</th><th>记录时间</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="m in memories" :key="m.id">
+              <td>{{m.content}}</td>
+              <td><span class="tag">{{m.category_text||m.category}}</span></td>
+              <td class="muted">{{fmt(m.created_at)}}</td>
+              <td><button class="danger" @click="removeMemory(m)">删除</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有记忆，多和机器人聊聊天就有了</div>
+      </div>
+
+      <div class="card" v-if="tone">
+        <h2>语气画像</h2>
+        <p class="muted" style="font-size:13px;margin:0">{{tone.description||'聊天还不多，画像生成中'}}</p>
+        <div class="muted" style="font-size:12px;margin-top:8px">机器人根据聊天自动总结的说话风格，只读。</div>
+      </div>
+
+      <div class="card">
+        <h2>当前人格提示词</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">
+          机器人现在实际注入 system prompt 的内容（预览，只读）。
+        </p>
+        <div style="white-space:pre-wrap;word-break:break-all;background:#f8fafc;padding:10px;
+                    border-radius:8px;font-size:12px;max-height:280px;overflow:auto">
+          {{personaPrompt||'（暂无）'}}
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 形象 ---------------------- -->
+    <section v-if="tab==='avatars'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>形象</h2>
+          <button class="primary" @click="editAvatar(null)">新建形象</button>
+        </div>
+        <table v-if="avatars.length">
+          <thead><tr><th>名称</th><th>简介</th><th>归属</th><th>灯效</th><th>应用到设备</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="a in avatars" :key="a.id">
+              <td>{{a.name}}</td>
+              <td class="muted">{{a.description}}</td>
+              <td><span class="tag" :class="a.record_type==='preset'?'':'ok'">
+                {{a.record_type==='preset'?'平台':'我的'}}</span></td>
+              <!-- 形象只管灯效 / EAF / 资源包，音色已归人格 —— 这一列改成灯效摘要。
+                   取待机与提醒两个最有代表性的状态，让用户一眼看出这个形象的"气质"。 -->
+              <td>{{lightSummary(a)}}</td>
+              <td>
+                <!-- 选中值 = 这个形象当前应用的设备（从 devices 推出来），
+                     不再是恒空的 ":value=\"''\"" —— 那会让人以为选择没生效。
+                     一个形象应用到多台设备时显示第一台，下面一行列全。 -->
+                <select :value="avatarBoundDevice(a.id)" @change="applyAvatarTo(a,$event)">
+                  <option value="">选择设备…</option>
+                  <option v-for="d in devices" :key="d.id" :value="d.id">{{d.name}}</option>
+                </select>
+                <div class="muted" style="font-size:12px;margin-top:2px"
+                     v-if="avatarBoundName(a.id)">已应用到 {{avatarBoundName(a.id)}}</div>
+              </td>
+              <td class="row">
+                <template v-if="a.record_type!=='preset'">
+                  <button @click="editAvatar(a)">编辑</button>
+                  <button class="danger" @click="removeAvatar(a)">删除</button>
+                </template>
+                <span v-else class="muted" style="font-size:12px">平台预设只读</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有形象</div>
+      </div>
+
+      <div v-if="aBox" class="mask" @click.self="aBox=null">
+        <div class="modal" style="max-width:860px">
+          <button class="close" @click="aBox=null">&times;</button>
+          <h2>{{aForm.id?'编辑形象':'新建形象'}}</h2>
+          <!-- 同步时延告知（2026-11-01 用户要求）。形象与灯效是设备侧配置，
+               只由 POST /api/device/sync 下发，设备空闲时靠 300 秒心跳拉取。 -->
+          <div class="muted" style="font-size:12px;line-height:1.7;margin:6px 0 0">
+            保存后设备最长约 <b>5 分钟</b>自动获取生效；
+            唤醒设备进入对话可立即生效。
+          </div>
+          <div class="grid g2">
+            <div><label>名称</label><input v-model="aForm.name" style="width:100%" /></div>
+            <div><label>音色</label>
+              <div class="muted" style="font-size:12px;line-height:1.6">
+                音色属于<b>人格</b>，已移到「人格预设 → 我的角色」里设置。<br>
+                这里不再提供 —— 同一件事在两个页面都能改，必然出现"改了这个没生效"。
+              </div>
+            </div>
+          </div>
+          <div style="margin-top:10px">
+            <label>简介</label><input v-model="aForm.description" style="width:100%" />
+          </div>
+          <div style="margin-top:12px">
+            <label>情绪灯效（每个状态一行）</label>
+            <div class="muted" style="font-size:12px;line-height:1.6;margin:4px 0 8px">
+              每个状态选一个<b>效果</b>和一个<b>颜色</b>，两者独立。保存后随心跳下发到设备，
+              最长约 5 分钟生效（重启设备可立即生效）。<br>
+              <b>星光</b>与<b>流水</b>支持「颜色随机」：星光每闪一次换一个色相，流水每个灯位一个色相并整体滚动。
+              常亮 / 呼吸不会随时间变色，所以不提供随机。
+            </div>
+            <table>
+              <thead><tr>
+                <th style="width:120px">状态</th><th style="width:140px">灯效</th>
+                <th style="width:180px">亮度</th><th style="width:120px">间隔</th><th>颜色</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="st in lightStates" :key="st.key">
+                  <td>{{st.label}}
+                    <div class="muted" style="font-size:11px">{{st.desc}}</div></td>
+                  <td>
+                    <select :value="aForm.emotion_lights[st.key].effect"
+                            @change="pickEffect(st.key,$event)" style="width:100%">
+                      <option v-for="e in lightEffects" :key="e.effect" :value="e.effect">{{e.label}}</option>
+                    </select>
+                  </td>
+                  <td>
+                    <input type="range" :min="lightMeta.brightness.min" :max="lightMeta.brightness.max"
+                           :value="aForm.emotion_lights[st.key].brightness" style="width:110px"
+                           @input="setLight(st.key,'brightness',$event.target.value)" />
+                    <span class="muted" style="font-size:12px">{{aForm.emotion_lights[st.key].brightness}}%</span>
+                  </td>
+                  <td>
+                    <template v-if="lightHasInterval(st.key)">
+                      <input type="number" :min="lightMeta.interval_ms.min" :max="lightMeta.interval_ms.max"
+                             step="50" style="width:74px"
+                             :value="aForm.emotion_lights[st.key].interval_ms"
+                             @input="setLight(st.key,'interval_ms',$event.target.value)" />
+                      <span class="muted" style="font-size:12px">ms</span>
+                    </template>
+                    <span v-else class="muted" style="font-size:12px">—</span>
+                  </td>
+                  <td>
+                    <button @click="openLightColor(st.key,$event)" title="点击选择颜色"
+                            style="display:inline-flex;align-items:center;gap:7px;padding:3px 8px">
+                      <span :style="{display:'inline-block',width:'16px',height:'16px',
+                                     borderRadius:'4px',border:'1px solid rgba(0,0,0,.16)',
+                                     background:(aForm.emotion_lights[st.key].effect==='off'
+                                                 ? '#000000' : aForm.emotion_lights[st.key].rgb)}"></span>
+                      <span style="font-size:12px">{{lightColorName(st.key)}}</span>
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <!-- 颜色选择弹窗。position:fixed + 点击坐标：这张表在 .modal 内，
+                 modal 有 overflow，绝对定位的浮层会被裁掉下半截。 -->
+            <div v-if="lightPick.open" @click="lightPick.open=false"
+                 style="position:fixed;inset:0;z-index:9000"></div>
+            <div v-if="lightPick.open"
+                 :style="{position:'fixed',zIndex:9001,
+                          top:lightPick.top+'px',left:lightPick.left+'px',
+                          background:'var(--panel)',border:'1px solid var(--line)',
+                          borderRadius:'8px',boxShadow:'0 10px 28px rgba(15,23,42,.18)',
+                          padding:'10px',width:'236px'}">
+              <div class="muted" style="font-size:11px;margin-bottom:6px">安全色</div>
+              <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px">
+                <button v-for="c in lightColors" :key="c.id" :title="c.name"
+                        @click="applyLightColor(c.rgb)"
+                        :style="{width:'30px',height:'30px',borderRadius:'6px',padding:0,
+                                 cursor:'pointer',background:c.rgb,
+                                 border:(lightPick.rgb===c.rgb
+                                         ? '2px solid var(--brand)'
+                                         : '1px solid rgba(0,0,0,.14)')}"></button>
+              </div>
+              <template v-if="lightPick.randomAllowed">
+                <div class="muted" style="font-size:11px;margin:9px 0 6px">随机</div>
+                <button @click="applyLightColor(lightRandomRgb)" style="width:100%"
+                        :style="{border:(lightPick.rgb===lightRandomRgb
+                                         ? '2px solid var(--brand)' : '')}">颜色随机</button>
+              </template>
+              <div v-else class="muted" style="font-size:11px;margin-top:9px;line-height:1.5">
+                当前效果不支持随机色 —— 常亮 / 呼吸不会随时间变色，设成随机只会不亮。
+              </div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:16px;justify-content:flex-end">
+            <button @click="aBox=null">取消</button>
+            <button class="primary" @click="saveAvatar">保存</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 人格预设 ---------------------- -->
+    <section v-if="tab==='roles'">
+      <div class="card">
+        <h2>平台人格预设</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          平台预设只读。点「派生」复制一份成为自己的角色，即可随意调整，不影响其他家庭。
+        </p>
+        <table v-if="rolePresets.length">
+          <thead><tr><th>名称</th><th>简介</th><th>音色</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in rolePresets" :key="r.id">
+              <td>{{r.name}}</td>
+              <td class="muted">{{r.description}}</td>
+              <td>{{voiceLabel(r.tts_voice)}}</td>
+              <td><button @click="openDerive(r)">派生为我的角色</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">暂无平台预设</div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>我的角色</h2>
+          <button class="primary" @click="editRole(null)">原创角色</button>
+        </div>
+        <table v-if="myRoles.length">
+          <thead><tr><th>名称</th><th>简介</th><th>母版</th><th>音色</th><th>绑定到设备</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in myRoles" :key="r.id">
+              <td>{{r.name}}</td>
+              <td class="muted">{{r.description}}</td>
+              <td class="muted" style="font-size:12px">{{parentName(r)}}</td>
+              <td>{{voiceLabel(r.tts_voice)}}</td>
+              <td>
+                <!-- 与设备页共用同一份真源（devices[].agent_id），不再维护第二份映射。
+                     角色 → 设备的反查只能靠遍历设备列表，因为详情接口返回的是
+                     设备的 agent_id，而不是角色的"绑了谁"。 -->
+                <select :value="roleBoundDevice(r.id)" @change="bindRoleTo(r,$event)">
+                  <option value="">选择设备</option>
+                  <option v-for="d in devices" :key="d.id" :value="d.id">{{d.name}}</option>
+                </select>
+                <div v-if="roleBoundName(r.id)" class="muted" style="font-size:12px">
+                  当前：{{roleBoundName(r.id)}}
+                </div>
+              </td>
+              <td class="row">
+                <button @click="editRole(r)">编辑</button>
+                <button v-if="r.parent_id" @click="restoreRole(r)">还原为预设</button>
+                <button class="danger" @click="removeRole(r)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有自己的角色，可从上方预设派生，或点「原创角色」</div>
+      </div>
+
+      <!-- 派生弹窗 -->
+      <div v-if="deriveBox" class="mask" @click.self="deriveBox=null">
+        <div class="modal" style="max-width:480px">
+          <button class="close" @click="deriveBox=null">&times;</button>
+          <h2>派生自我的角色</h2>
+          <p class="muted" style="font-size:12px;margin:0 0 10px">
+            复制「{{deriveBox.name}}」的全部设定成为独立副本；之后平台预设怎么改，都不影响你这份。
+          </p>
+          <div><label>新角色名称</label><input v-model="deriveName" style="width:100%" :placeholder="deriveBox.name" /></div>
+          <div class="row" style="margin-top:16px;justify-content:flex-end">
+            <button @click="deriveBox=null">取消</button>
+            <button class="primary" :disabled="busy" @click="doDerive">派生</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 角色编辑弹窗：基本信息 + 性格 10 维（档位按钮组，与 /api/roles/traits 对齐） -->
+      <div v-if="rEditBox" class="mask" @click.self="closeRole">
+        <div class="modal" style="max-width:860px">
+          <button class="close" @click="closeRole">&times;</button>
+          <h2>{{rEdit.id?'编辑角色':'原创角色'}}</h2>
+          <!-- 同步时延告知（2026-11-01 用户要求）。人格与音色走服务端，
+               每次会话开始从库里读 role 行 ⇒ 改完下次对话就生效，
+               不必等设备心跳。这句必须和形象页那句区分开，否则用户会
+               以为改人格也要等 5 分钟。 -->
+          <div class="muted" style="font-size:12px;line-height:1.7;margin:6px 0 0">
+            保存后设备最长约 <b>5 分钟</b>自动获取生效；
+            唤醒设备进入对话可立即生效。
+          </div>
+          <div class="grid g2">
+            <div><label>名称</label><input v-model="rEdit.name" style="width:100%" /></div>
+            <div>
+              <label>音色</label>
+              <!-- 需求：用户不可能知道系统提供哪些音色，必须由后台下发清单。
+                   清单 = **当前生效的 TTS 厂商**的音色（音色 ID 不跨厂商通用）。
+                   自建服务没有清单，退回手填。 -->
+              <select v-if="!voiceIsCustom" v-model="rEdit.tts_voice" style="width:100%">
+                <option value="">跟随形象 / 系统默认</option>
+                <option v-for="v in voiceOptions" :key="v.id" :value="v.id">
+                  {{v.name}}（{{v.gender}}）— {{v.id}}
+                </option>
+              </select>
+              <input v-else v-model="rEdit.tts_voice" style="width:100%"
+                     placeholder="音色名（自建服务请按该服务命名填写）" />
+              <div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5">{{voiceHint}}</div>
+            </div>
+          </div>
+          <div style="margin-top:10px">
+            <label>简介</label><input v-model="rEdit.description" style="width:100%" />
+          </div>
+          <div style="margin-top:10px">
+            <label>特别交代（对这个角色说话方式的额外要求）</label>
+            <textarea v-model="rEdit.system_prompt" style="min-height:90px"></textarea>
+          </div>
+          <div style="margin-top:12px">
+            <label>性格（点档位即可，每格下面是这一档的实际行为）</label>
+            <div v-for="spec in traitSpecs" :key="spec.name" class="traitrow">
+              <div class="dim">{{spec.label}}</div>
+              <div>
+                <div class="bands">
+                  <button v-for="o in spec.options" :key="String(o.value)"
+                          :class="{on: isBandOn(spec, o.value)}"
+                          @click="setBand(spec, o.value)">{{o.label}}</button>
+                </div>
+                <div v-if="spec.kind==='multi'" class="muted" style="font-size:11px">可多选（至少选一项）</div>
+                <div class="eff">{{bandEffect(spec, rEdit.traits[spec.name])}}</div>
+              </div>
+            </div>
+            <div class="muted" style="font-size:12px;margin-top:6px">
+              派生角色的「性格」默认继承母版；改哪项就只覆盖哪项。
+            </div>
+          </div>
+          <div class="row" style="margin-top:16px;justify-content:flex-end">
+            <button @click="closeRole">取消</button>
+            <button class="primary" :disabled="busy" @click="saveRole">保存</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 用量统计 ---------------------- -->
+    <section v-if="tab==='usage'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>用量统计</h2>
+          <div class="row">
+            <select v-model="usageFilter">
+              <option value="">全部用途</option>
+              <option value="chat">对话模型</option>
+              <option value="light">轻量任务模型（记忆抽取等）</option>
+              <option value="embed">向量化模型</option>
+              <option value="rerank">重排模型</option>
+              <option value="asr">语音识别</option>
+              <option value="tts">语音合成</option>
+            </select>
+            <button @click="loadUsage">刷新</button>
+          </div>
+        </div>
+        <div v-if="usageSummary" class="grid g4">
+          <div class="kpi"><div class="n">{{usageSummary.calls}}</div><div class="l">总调用次数</div></div>
+          <div class="kpi"><div class="n">{{usageSummary.total_tokens}}</div><div class="l">总 tokens</div></div>
+          <div class="kpi">
+            <div class="n" :style="{color:usageSummary.failed_calls?'var(--bad)':'var(--ok)'}">
+              {{usageSummary.failed_calls}}</div>
+            <div class="l">失败次数</div>
+          </div>
+          <div class="kpi">
+            <div class="n" style="font-size:18px">{{usageSummary.prompt_tokens}} / {{usageSummary.completion_tokens}}</div>
+            <div class="l">输入 / 输出 tokens</div>
+          </div>
+        </div>
+        <div v-else class="empty">暂无用量数据</div>
+      </div>
+
+      <div class="card" v-if="usageSummary && Object.keys(usageSummary.by_usage||{}).length">
+        <h2>按模型类别分布</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">
+          语音识别与语音合成按次计费、不按 token 计，所以它们的 tokens 恒为 0，
+          看「调用次数」那一列。
+        </p>
+        <table>
+          <thead><tr><th>模型类别</th><th class="num">调用次数</th><th class="num">tokens</th></tr></thead>
+          <tbody>
+            <tr v-for="(v,k) in usageSummary.by_usage" :key="k">
+              <td>{{usageKind(k)}}</td>
+              <td class="num">{{(usageSummary.by_usage_calls||{})[k]||0}}</td>
+              <td class="num">{{v}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" v-if="usageSummary && (usageSummary.by_day||[]).length">
+        <h2>近 {{usageSummary.by_day.length}} 天 tokens</h2>
+        <div class="bars">
+          <div v-for="p in usageSummary.by_day" :key="p.date" style="flex:1">
+            <div class="b" :style="{height:barHeight(p.total_tokens)+'px'}"
+                 :title="p.date+' 共 '+p.total_tokens+' tokens'"></div>
+            <div class="x">{{p.date.slice(5)}}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>最近调用流水</h2>
+        <table v-if="usageRows.length">
+          <thead><tr><th>时间</th><th>来源</th><th>模型类别</th><th class="num">tokens</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr v-for="r in usageRows" :key="r.id">
+              <td class="muted">{{fmt(r.created_at)}}</td>
+              <td>{{sourceName(r.source)}}</td>
+              <!-- 用户端**只显示模型类别**，不显示具体模型/厂商：
+                   家属关心的是"钱花在哪个环节"，不是我们用了哪家哪版模型；
+                   具体型号在管理后台看。 -->
+              <td><span class="tag">{{r.kind_label || usageKind(r.usage)}}</span></td>
+              <td class="num">{{r.total_tokens}}</td>
+              <td><span class="tag" :class="r.ok?'ok':'bad'">{{r.ok?'成功':'失败'}}</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">暂无调用记录</div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 交互统计 + 今日概况 ---------------------- -->
+    <!-- GET /api/stats/overview 必填 device_pk（设备主键，不是 device_id 标识串），
+         所以必须先有设备才能拉；GET /api/home/summary 无参，一次给齐设备 /
+         服药两块。字段名全部按 schemas.py 的 StatsOverview /
+         HomeSummaryOut 实际定义渲染，不做二次映射。 -->
+    <section v-if="tab==='stats'">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>交互统计</h2>
+          <div class="row">
+            <select id="stDev" v-model="statsDeviceId" @change="loadStats">
+              <option v-for="d in devices" :key="d.id" :value="d.id">{{d.name}}</option>
+            </select>
+            <select id="stDays" v-model.number="statsDays" @change="loadStats">
+              <option :value="7">近 7 天</option>
+              <option :value="14">近 14 天</option>
+              <option :value="30">近 30 天</option>
+            </select>
+            <button id="stBtn" :disabled="busy" @click="loadStats">刷新</button>
+          </div>
+        </div>
+
+        <template v-if="stats">
+          <div class="row" style="margin-bottom:10px">
+            <span class="tag" :class="stats.online?'ok':''">{{stats.online?'在线':'离线'}}</span>
+            <span class="muted" style="font-size:12px">{{stats.device_name}}</span>
+            <span class="muted" style="font-size:12px" v-if="stats.last_seen_at">
+              最后上线：{{fmt(stats.last_seen_at)}}</span>
+          </div>
+          <div class="grid g4" id="stKpi">
+            <div class="kpi"><div class="n">{{stats.today_total}}</div><div class="l">今日交互次数</div></div>
+            <div class="kpi"><div class="n">{{stats.today_dialog}}</div><div class="l">今日陪聊</div></div>
+            <div class="kpi"><div class="n" style="color:var(--ok)">{{stats.today_confirm}}</div>
+              <div class="l">今日已确认</div></div>
+            <div class="kpi"><div class="n" :style="{color:stats.today_miss?'var(--bad)':'var(--text)'}">
+              {{stats.today_miss}}</div><div class="l">今日漏服 / 未确认</div></div>
+            <!-- ⚠️ 字段名与展示文案按 routers/stats.py 的实际算法对齐，别望文生义：
+                 total_7d 其实是「series 窗口内的总和」（选 30 天就是 30 天），
+                 pending_reminders 是「待触发 + 已响铃未确认」的提醒**事件**条数
+                 （不是启用中的提醒规则数），missed_today 是今日超时未确认条数。 -->
+            <div class="kpi"><div class="n">{{stats.total_7d}}</div>
+              <div class="l">近 {{statsDays}} 天总交互</div></div>
+            <div class="kpi"><div class="n">{{stats.pending_reminders}}</div>
+              <div class="l">待触发 / 响铃中提醒</div></div>
+            <div class="kpi"><div class="n" :style="{color:stats.missed_today?'var(--bad)':'var(--text)'}">
+              {{stats.missed_today}}</div><div class="l">今日超时未确认</div></div>
+          </div>
+
+          <div style="margin-top:14px">
+            <h2 style="font-size:14px">每日交互次数</h2>
+            <div class="bars" v-if="(stats.series||[]).length" id="stBars">
+              <div v-for="p in stats.series" :key="p.date" style="flex:1">
+                <div class="b" :style="{height:statsBarHeight(p.total)+'px'}"
+                     :title="p.date+' 共 '+p.total+' 次（唤醒'+p.wake+' 陪聊'+p.dialog
+                             +' 确认'+p.confirm+' 漏服'+p.miss+'）'"></div>
+                <div class="x">{{String(p.date).slice(5)}}</div>
+              </div>
+            </div>
+            <div v-else class="empty">近 {{statsDays}} 天还没有交互记录</div>
+          </div>
+        </template>
+        <div v-else class="empty" id="stEmpty">
+          {{devices.length ? '该设备暂无统计数据' : '还没有设备，先到「我的设备」用激活码绑定一台'}}
+        </div>
+      </div>
+
+      <div class="card" v-if="home">
+        <h2>今日概况</h2>
+        <!-- 多设备筛选（2026-10-31）：服务端把该家属名下所有设备的服药统计
+             合并成一份返回，家里既有客厅那台又有卧室那台时，家属看到
+             「08:00 降压药待确认」根本不知道去哪台设备前提醒老人。
+             只有一台设备时不显示这个选择器（没有可选的东西，白占地方）。 -->
+        <div v-if="(home.devices||[]).length > 1" style="margin-bottom:10px">
+          <label class="muted" style="margin-right:6px">设备</label>
+          <select v-model.number="medDeviceFilter" id="medDevSel">
+            <option :value="0">全部设备（{{(home.devices||[]).length}} 台）</option>
+            <option v-for="dv in home.devices" :key="'opt'+dv.id" :value="dv.id">
+              {{dv.name || ('设备 ' + dv.id)}}{{dv.online ? '' : '（离线）'}}
+            </option>
+          </select>
+        </div>
+        <div class="grid g3" style="margin-bottom:12px">
+          <div class="kpi"><div class="n">{{medItems.length}}</div><div class="l">今日服药总次数</div></div>
+          <div class="kpi"><div class="n" style="color:var(--ok)">{{medConfirmedCount}}</div>
+            <div class="l">已确认</div></div>
+          <div class="kpi">
+            <div class="n" :style="{color:medPendingCount?'var(--warn)':'var(--text)'}">
+              {{medPendingCount}}</div>
+            <div class="l">待服药{{medPendingTimes.length
+              ? '（' + medPendingTimes.join(' ') + '）' : ''}}</div></div>
+        </div>
+
+        <!-- A. 今日待确认：逐条列出「哪一次、什么药、还没确认」，并给一个
+             代确认入口（POST /api/reminders/{id}/confirm，见 reminders.confirm_now）。
+             只靠上面的计数，家属看到"还有 1 次没吃"仍然不知道该催哪一次。 -->
+        <h2 style="font-size:14px;margin-top:4px">今日待确认</h2>
+        <table v-if="pendingItems.length" id="pendTable">
+          <thead><tr><th>时间</th><th v-if="showDeviceCol">设备</th><th>提醒内容</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="it in pendingItems" :key="'p' + it.reminder_id + '@' + it.due_at">
+              <td style="white-space:nowrap">{{fmtHM(it.due_at)}}</td>
+              <td v-if="showDeviceCol">{{it.device_name || ('设备 ' + it.device_id)}}</td>
+              <td>{{it.title || '—'}}
+                <!-- 具体哪几味药、各自多少剂量（medText 空则整行不渲染）。
+                     title 常常只是规则名（「早饭后」），只有它家属仍然不知道
+                     该吃哪几味、吃多少 —— 与 APP 首页保持同一套显示规则。 -->
+                <div class="muted" style="font-size:12px" v-if="medText(it)">{{medText(it)}}</div>
+              </td>
+              <td><span class="tag" :class="stateClass(it.state)">{{it.state_text || stateName(it.state)}}</span></td>
+              <td>
+                <!-- state===0 是「还没到点」。给药都不该给代确认按钮：
+                     08:00 的药在 06:00 就被家属点掉，等于替老人谎报服药，
+                     而且这条会从待确认里消失，真到点没人再提醒。 -->
+                <button v-if="it.state !== 0" class="primary"
+                        :disabled="confirmingKey===keyOf(it)"
+                        @click="confirmForElder(it)">
+                  {{confirmingKey===keyOf(it) ? '提交中…' : '代确认'}}
+                </button>
+                <span v-else class="muted">未到时间</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">今天没有待确认的提醒</div>
+
+        <!-- B. 今日已确认：老人自己按的、说的，还是子女代确认的，一眼分得清。
+             confirm_method_text 由服务端给（/api/home/summary 的 items），
+             颜色由 methodClass 按 ConfirmMethod 区分。 -->
+        <h2 style="font-size:14px;margin-top:16px">今日已确认</h2>
+        <table v-if="confirmedItems.length" id="doneTable">
+          <thead><tr><th>时间</th><th v-if="showDeviceCol">设备</th><th>提醒内容</th><th>确认方式</th><th>确认时间</th></tr></thead>
+          <tbody>
+            <tr v-for="it in confirmedItems" :key="'d' + it.reminder_id + '@' + it.due_at">
+              <td style="white-space:nowrap">{{fmtHM(it.due_at)}}</td>
+              <td v-if="showDeviceCol">{{it.device_name || ('设备 ' + it.device_id)}}</td>
+              <td>{{it.title || '—'}}
+                <div class="muted" style="font-size:12px" v-if="medText(it)">{{medText(it)}}</div>
+              </td>
+              <td><span class="tag" :class="methodClass(it.confirm_method)">{{it.confirm_method_text || methodName(it.confirm_method)}}</span></td>
+              <td class="muted">{{fmt(it.confirmed_at)}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">今天还没有已确认的提醒</div>
+
+        <h2 style="font-size:14px;margin-top:16px">设备状态</h2>
+        <table v-if="(home.devices||[]).length">
+          <thead><tr><th>设备</th><th>状态</th><th>IP</th><th>固件</th><th>角色</th><th>形象</th><th>最后上线</th></tr></thead>
+          <tbody>
+            <tr v-for="d in home.devices" :key="d.id">
+              <td>{{d.name}}</td>
+              <td><span class="tag" :class="d.online?'ok':''">{{d.online?'在线':'离线'}}</span></td>
+              <td><code>{{d.ip||'—'}}</code></td>
+              <td class="muted">{{d.fw_version||'—'}}</td>
+              <td class="muted">{{d.agent_name||'未设置'}}</td>
+              <td class="muted">{{d.avatar_name||'未设置'}}</td>
+              <td class="muted">{{fmt(d.last_seen_at)}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有设备</div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 帮助与工单 ---------------------- -->
+    <!-- POST /api/support/tickets（201）+ GET /api/support/tickets/mine。
+         分类只落英文短码，中文展示直接用后端给的 category_text / status_text，
+         前端不做二次映射，避免两边文案漂移。 -->
+    <section v-if="tab==='support'">
+      <div class="card">
+        <h2>提交问题</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 10px">
+          遇到问题说明一下，平台管理员会看到并回复到你留的邮箱。匿名也能提交，但必须留邮箱。
+        </p>
+        <div class="grid g2">
+          <div><label>联系邮箱（必填）</label>
+            <input id="tkEmail" v-model="tkForm.email" style="width:100%" placeholder="you@example.com" /></div>
+          <div><label>问题分类</label>
+            <select id="tkCat" v-model="tkForm.category" style="width:100%">
+              <option value="other">其它</option>
+              <option value="payment">付款/费用</option>
+              <option value="device">设备故障</option>
+              <option value="reminder">提醒异常</option>
+              <option value="account">账号问题</option>
+            </select></div>
+        </div>
+        <div style="margin-top:10px">
+          <label>标题</label>
+          <input id="tkTitle" v-model="tkForm.title" style="width:100%" placeholder="一句话说明问题" />
+        </div>
+        <div style="margin-top:10px">
+          <label>详细描述</label>
+          <textarea id="tkContent" v-model="tkForm.content" placeholder="什么时候出现、做了什么操作、期望什么结果"></textarea>
+        </div>
+        <div style="margin-top:10px">
+          <label>关联设备标识（选填，如 aabbccddeeff）</label>
+          <input id="tkDev" v-model="tkForm.device_id" style="width:240px" placeholder="留空表示不指定" />
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" id="tkBtn" :disabled="busy" @click="submitTicket">提交问题</button>
+          <span v-if="tkMsg" id="tkMsg" class="muted" style="font-size:12px;color:var(--ok)">{{tkMsg}}</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2>我的工单</h2>
+          <button id="tkRefresh" @click="loadTickets">刷新</button>
+        </div>
+        <table v-if="tickets.length" id="tkTable">
+          <thead><tr><th>编号</th><th>分类</th><th>标题</th><th>内容</th><th>状态</th><th>提交时间</th><th>管理员回复</th></tr></thead>
+          <tbody>
+            <tr v-for="t in tickets" :key="t.id">
+              <td><code>#{{t.id}}</code></td>
+              <!-- 后端已经给了中文展示文案，直接显示 -->
+              <td><span class="tag">{{t.category_text||t.category}}</span></td>
+              <td>{{t.title}}</td>
+              <td class="muted" style="white-space:pre-wrap;max-width:320px">{{t.content}}</td>
+              <td>
+                <span class="tag" :class="ticketClass(t.status)">{{t.status_text||t.status}}</span>
+                <div class="muted" style="font-size:12px" v-if="t.replied_at">回复于 {{fmt(t.replied_at)}}</div>
+              </td>
+              <td class="muted">{{fmt(t.created_at)}}</td>
+              <td class="muted">{{t.admin_reply || '—'}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty">还没有提交过问题</div>
+      </div>
+    </section>
+
+    <!-- ---------------------- 账户设置弹窗 ---------------------- -->
+    <!-- 改密码 POST /api/auth/password（原密码错 -> 400「原密码不正确」，
+         新密码不足 6 位 -> 422）；换邮箱 PATCH /api/auth/email（格式非法 -> 422，
+         与他人重复 -> 409）。每一步各自 try/catch，只红弹窗里的错误条。 -->
+    <div v-if="acctBox" class="mask" @click.self="acctBox=false">
+      <div class="modal" style="max-width:540px">
+        <button class="close" @click="acctBox=false">&times;</button>
+        <h2>账户设置</h2>
+        <div v-if="acctErr" class="err" id="acctErr">{{acctErr}}</div>
+        <div v-if="acctMsg" class="muted" id="acctMsg" style="color:var(--ok);font-size:13px">{{acctMsg}}</div>
+
+        <div class="muted" style="font-size:13px;line-height:1.9;margin-bottom:6px">
+          <div>用户名：<code>{{user.username}}</code></div>
+          <div>绑定邮箱：{{user.email || '未设置'}}</div>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--line);margin:14px 0" />
+
+        <h2 style="font-size:15px">修改密码</h2>
+        <div class="grid g3">
+          <div><label>当前密码</label>
+            <input id="pwOld" v-model="pwForm.old_password" type="password" style="width:100%" /></div>
+          <div><label>新密码（至少 6 位）</label>
+            <input id="pwNew" v-model="pwForm.new_password" type="password" style="width:100%" /></div>
+          <div><label>确认新密码</label>
+            <input id="pwNew2" v-model="pwForm.new_password2" type="password" style="width:100%" /></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="pwBtn" :disabled="busy" @click="changePassword">修改密码</button>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--line);margin:14px 0" />
+
+        <h2 style="font-size:15px">更换绑定邮箱</h2>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">
+          私有化家庭部署，邮箱只做展示与找回线索，不发验证邮件，改完即时生效。
+        </p>
+        <div class="row">
+          <input id="emNew" v-model="emailForm.email" style="width:260px" placeholder="new@example.com" />
+          <button class="primary" id="emBtn" :disabled="busy" @click="changeEmail">保存邮箱</button>
+        </div>
+
+        <div class="row" style="margin-top:16px;justify-content:flex-end">
+          <button @click="acctBox=false">关闭</button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<script src="/static/vendor/vue.global.prod.js"></script>
+<script>
+const { createApp } = Vue;
+
+createApp({
+  data(){
+    return {
+      // token 与 user 的存储 key 与管理后台（index.html）**刻意保持一致**：
+      // 两个入口共用一套登录态。普通用户在 / 登录后打开 /admin，管理后台能直接
+      // 识别出「已登录但非管理员」并显示横幅 + 隐藏管理 tab，而不是又弹一次登录框。
+      token: localStorage.getItem('elder_token') || '',
+      user: JSON.parse(localStorage.getItem('elder_user') || '{}'),
+      tab: 'devices',
+      tabs: [
+        {k:'devices',n:'我的设备'},{k:'reminders',n:'提醒'},
+        {k:'memory',n:'记忆管理'},{k:'avatars',n:'形象'},{k:'roles',n:'人格预设'},
+        {k:'usage',n:'用量统计'},{k:'stats',n:'交互统计'},{k:'support',n:'帮助与工单'}
+      ],
+      err: '', busy: false,
+      // 操作成功的提示条（.okbar）。与 err 分开：成功用绿色、失败用红色，
+      // 同一个位置、同一种形状，用户不需要读字就知道成没成。
+      flash: '',
+      // 音色清单：GET /api/providers/voice-options。null = 还没取到。
+      // ⚠️ 音色 ID **不跨厂商通用**（腾讯云是纯数字 601009、Edge 是 BCP-47 名、
+      // 火山是 BV001_streaming），所以清单必须由服务端按**当前生效的 TTS 厂商**
+      // 下发，前端绝不能自己硬编码一份 —— 硬编码的结果就是"选了也不生效"：
+      // 后端 _shape_ok_voice() 发现形态不符会静默置空，用户以为换了，其实没换。
+      voiceOpts: null,
+      // 登录 / 注册：regMode=false 是登录态（默认），true 切到注册态
+      regMode: false,
+      loginForm: { username:'', password:'' },
+      regForm: { username:'', nickname:'', password:'', password2:'', phone:'', email:'' },
+      // 设备
+      // devForm（按 MAC 登记设备）已随「添加设备」表单一起删除，见 devices 页顶部注释
+      // agentBind（设备→角色的内存映射）已删除：它是绑定态的第二份真源，
+      // 从不从接口回填，导致每次刷新都显示「未设置」。现在一律读
+      // devices[].agent_id（接口本来就有这一列）。
+      devices: [],
+      bindForm: { code:'', device_id:'', alias:'' }, bindMsg: '',
+      // 管理员联系邮箱：来自 GET /api/support-contact（config.SUPPORT_EMAIL）。
+      // 刻意不在前端写死 —— 换邮箱只该改服务端配置，不该改这份 HTML。
+      supportEmail: '',
+      // 提醒
+      curDeviceId: null, reminders: [], events: [],
+      rBox: null, rForm: null, timesText:'', weekText:'', monthText:'',
+      // 每台设备按哪个时区提醒（GET /api/devices/{pk}/timezone），按设备 id 缓存。
+      //
+      // 为什么必须显示：提醒是**从设备上响出来**的，"早上 8 点吃药"指的是
+      // 老人眼前那个钟的 8 点。家属手机在北美、设备在非洲时，按手机时区理解的
+      // 8 点会整整错 7 小时 —— 这是服药提醒，错小时是安全问题。
+      //
+      // 为什么是 map 而不是单个对象：家里可能有多台设备（客厅/卧室），
+      // 「我的设备」表要逐台显示。只存一台的话，切换设备时另一台就得重新请求，
+      // 而且表里会同时出现"这台有、那台空着"的错乱观感。
+      //
+      // 缺键 = 还没查到 / 查失败（整块不显示）；ok=false = 判不出来（显示
+      // 服务端给的兜底说明）。**判不出来不是错误**，不能因此拦住保存。
+      devTzMap: {},
+      // 提醒操作历史（GET /api/reminders/audits）。提醒是**软删除**，删掉的规则
+      // 仍在库里，这个视图就是"删掉的提醒去哪了"的答案。
+      //   rView          'list' = 当前提醒 / 'history' = 操作历史
+      //   rAuditHasMore  后端没给 total，只能按"这一页是否装满"推断还有没有下一页
+      rView: 'list', rAudits: [], rAuditHasMore: false, rAuditLoading: false,
+      // 记忆
+      memories: [], tone: null, personaPrompt: '',
+      // 形象
+      // 形象只管灯效 / EAF / 资源包；音色归人格预设。
+      // light* 全部来自 GET /api/avatars/light-presets —— 状态 /
+      // 动效 / 色板清单是后端说了算的（固件按 key 与 effect 字符串匹配），
+      // 前端不写死，否则加一个状态就得改三处（后端 + 网页 + APP）。
+      avatars: [], aBox: null, aForm: null,
+      lightStates: [], lightEffects: [], lightColors: [],
+      lightRandomRgb: '#000000', lightRandomEffects: [],
+      // 颜色弹窗：open + 目标状态 + 当前值 + 视口坐标（fixed 定位，见模板注释）
+      lightPick: {open:false, key:'', rgb:'', top:0, left:0, randomAllowed:false},
+      lightMeta: {brightness:{min:1,max:100}, interval_ms:{min:200,max:5000}, defaults:{}},
+      // 角色
+      rolePresets: [], myRoles: [], traitSpecs: [],
+      deriveBox: null, deriveName: '',
+      rEditBox: false, rEdit: null,
+      // 打开编辑弹窗时的两个快照（只在 saveRole 里用）：
+      //   rEditBase    —— 打开时的「母版+覆盖」值，用来判断这一项到底改了没有；
+      //   rEditOverlay —— 打开时角色自己已经覆盖了哪些维度。
+      // 派生角色的 traits 是 overlay，只该提交**真正改动过**的项（见 saveRole）。
+      rEditBase: {}, rEditOverlay: [],
+      // 用量
+      usageSummary: null, usageRows: [], usageFilter: '',
+      // 交互统计（GET /api/stats/overview?device_pk=&days=）+ 首页聚合（GET /api/home/summary）
+      stats: null, statsDeviceId: null, statsDays: 7, home: null,
+      // 正在提交「代确认」的那条提醒 id：只用来禁用按钮，防止连点重复提交。
+      // 代确认是 POST，api() 对 POST 不重试，但用户连点仍会发两次。
+      confirmingKey: null,
+      // 今日概况的设备筛选：0 = 全部。见 medItems / showDeviceCol 的注释。
+      medDeviceFilter: 0,
+      // 工单
+      tickets: [], tkMsg: '',
+      tkForm: { email:'', title:'', content:'', category:'other', device_id:'' },
+      // 账户设置弹窗：改密码 / 换邮箱
+      acctBox: false, acctErr: '', acctMsg: '',
+      pwForm: { old_password:'', new_password:'', new_password2:'' },
+      emailForm: { email:'' }
+    };
+  },
+  computed: {
+    // 设备/角色下拉共用的「全部可见角色」（平台预设 + 我的）
+    allRoles(){
+      return this.rolePresets.concat(this.myRoles);
+    },
+    // 当前语音服务提供的音色。voiceOpts 为 null（还没取到 / 取失败）时是空数组，
+    // 模板据此退回手填输入框 —— 宁可让人手打，也不能给一个空下拉把人卡死。
+    voiceOptions(){
+      return (this.voiceOpts && this.voiceOpts.voices) || [];
+    },
+    // 自建 / OpenAI 兼容的 TTS 服务：音色清单我们不知道，只能手填。
+    voiceIsCustom(){
+      return !this.voiceOpts || !!this.voiceOpts.allow_custom;
+    },
+    // 下拉框下面那行说明：告诉用户"现在到底能用哪几个音色、默认是哪个"。
+    // 这行字是需求的一半 —— 用户不可能知道系统提供哪些音色，只能由我们告诉他。
+    voiceHint(){
+      const o = this.voiceOpts;
+      if (!o) return '正在读取当前语音服务的音色清单…';
+      if (o.allow_custom){
+        return (o.custom_hint || '当前使用自建语音服务，音色名请按该服务的命名手填。');
+      }
+      const n = (o.voices || []).length;
+      if (!n) return '当前语音服务没有预置音色，留空表示使用服务默认音色。';
+      return '当前语音服务：' + (o.vendor_label || o.vendor || '未配置')
+           + '；共 ' + n + ' 个可选音色，默认「' + this.voiceLabel(o.default_voice) + '」。'
+           + '留空表示跟随形象 / 系统默认。';
+    },
+    // 「今日待确认」：当天还没确认的明细（0 未响铃 / 1 已响铃 / 3 超时未确认）。
+    // 当前筛选的设备（0 = 全部）。服务端把该家属名下所有设备的服药统计
+    // 合并成一份返回，这里只在展示层过滤，不改后端口径。
+    medItems(){
+      const mt = (this.home && this.home.medicine_today) || {};
+      const all = mt.items || [];
+      if (!this.medDeviceFilter) return all;
+      return all.filter(it => it.device_id === this.medDeviceFilter);
+    },
+    // 只有「全部设备 + 确实有多台」时才显示设备列 —— 已经筛成单台了，
+    // 每一行都印同一个设备名纯属噪音。
+    showDeviceCol(){
+      return !this.medDeviceFilter && ((this.home && this.home.devices) || []).length > 1;
+    },
+    // 三个 KPI 从 items 现算，**不用**服务端的 total_count/confirmed_count/
+    // pending_count：那三个数是全设备的。一旦按设备筛选，直接用就会出现
+    // 「待服药 1」但下面表里一条都没有 —— 家属会以为页面坏了。
+    medConfirmedCount(){
+      return this.medItems.filter(it => it.state === 2).length;
+    },
+    medPendingCount(){
+      return this.medItems.filter(it => this.isPendingState(it.state)).length;
+    },
+    medPendingTimes(){
+      return this.medItems.filter(it => this.isPendingState(it.state))
+        .map(it => this.fmtHM(it.due_at));
+    },
+    // 「还没确认」= 0 未响铃 / 1 已响铃 / 3 超时未确认。
+    // 不能写成 state !== 2：那样「已跳过」(4) 也会混进待确认里。
+    pendingItems(){
+      return this.medItems.filter(it => this.isPendingState(it.state));
+    },
+    // 「今日已确认」：state === 2（CONFIRMED）。确认方式直接用服务端给的
+    // confirm_method_text，前端不再翻译一遍枚举，避免两边文案漂移。
+    confirmedItems(){
+      return this.medItems.filter(it => it.state === 2);
+    },
+    // 当前选中设备的时区（弹窗提示条用）。从 devTzMap 里取，取不到就是 null。
+    //
+    // ⚠️ 也必须是 computed：模板里 `v-if="devTz"` 依赖它，写成 data 就会在
+    // 切换设备后保持旧值 —— 提示条会拿 A 设备的时区说 B 设备的提醒。
+    devTz(){
+      const id = this.curDeviceId;
+      if (!id) return null;
+      return this.devTzMap[id] || null;
+    },
+    // 用户填的第一个钟点换算成"相当于北京时间几点"。空串 = 算不出来 / 不必显示。
+    //
+    // 为什么要有它：提示条说了"按设备时区生效"，但家属脑子里仍是自己那个钟。
+    // 给一个具体的北京时间，他才能判断"这个点老人在不在家、吃没吃饭"。
+    //
+    // ⚠️ 必须是 computed，不能写成 methods：`{{ tzEquiv }}` 里放方法名得到的是
+    // 函数对象（渲染成 function () { [native code] }，v-if 里恒为真），
+    // 而且 timesText 变化不会触发重算。门禁 smoke_frontend_hygiene 的 L1/L1b 就是拦这个。
+    tzEquiv(){
+      const t = this.devTz;
+      if (!t || !t.ok) return '';
+      const first = (this.timesText || '').split(/[,，\s]+/).filter(Boolean)[0] || '';
+      const m = /^(\d{1,2}):(\d{2})$/.exec(first);
+      if (!m) return '';
+      // 规则时区钟点 = 北京钟点 + 偏差 ⇒ 北京钟点 = 规则钟点 - 偏差。
+      // 拉各斯 08:00、偏差 -420 ⇒ 08:00 - (-420min) = 15:00。
+      const raw = Number(m[1]) * 60 + Number(m[2]) - t.offset_from_beijing_min;
+      const norm = ((raw % 1440) + 1440) % 1440;
+      const hh = String(Math.floor(norm / 60)).padStart(2, '0');
+      const mm = String(norm % 60).padStart(2, '0');
+      return hh + ':' + mm;
+    }
+  },
+  methods:{
+    // 统一的网络层：**硬超时 + 幂等重试 + 人话错误**。
+    //
+    // 为什么必须自己加超时：``fetch`` 默认**永不超时**。弱网、或连接被中间
+    // 设备静默丢弃时，请求会一直挂着，页面就永远停在"加载中"—— 用户看到
+    // 的是"打不开"，而我们这边一条日志都没有（请求根本没到服务端）。
+    // 20s 是权衡：普通 CRUD 远小于它；慢接口的耗时由后端自己控制。
+    //
+    // 为什么只重试 GET：POST 有真实副作用（新建提醒、绑定设备），重试会
+    // 变成"点一次建两条"。GET 天然幂等，弱网下第一次失败率很高，重试一次
+    // 能挡掉绝大部分偶发抖动。
+    async api(path, opt){
+      const o = opt || {};
+      const method = String(o.method || 'GET').toUpperCase();
+      const tries = (method === 'GET' || method === 'HEAD') ? 2 : 1;
+      let lastErr = null;
+      for (let attempt = 0; attempt < tries; attempt++){
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 20000);
+        try{
+          const res = await fetch(path, Object.assign({}, o, {
+            signal: ac.signal,
+            headers: Object.assign(
+              // X-Client: 后端用它区分「网页」与「手机 APP」（提醒操作历史里会记
+              // 一条 via=web/app）。放在这个公共封装里而不是每个调用点 ——
+              // 漏一个调用点，那次操作就会被记成"来源未知"，而那种缺口在流水里
+              // 看起来跟"用户从别处操作"一模一样，事后无法分辨。
+              {'Content-Type':'application/json', 'X-Client':'web'},
+              this.token ? {Authorization:'Bearer '+this.token} : {},
+              o.headers || {}
+            )
+          }));
+          if (res.status === 401){ this.token=''; localStorage.removeItem('elder_token'); return null; }
+          const text = await res.text();
+          let data = null;
+          try { data = text ? JSON.parse(text) : null; } catch(e){ data = text; }
+          if (!res.ok){
+            // 服务端已经给了人话（errText），这不是网络问题：不重试、不改写。
+            const err = new Error(this.errText(data, res.status));
+            err.network = false;
+            throw err;
+          }
+          return data;
+        }catch(e){
+          if (e && e.network === false) throw e;
+          lastErr = e;
+          if (attempt + 1 < tries){ await new Promise(r => setTimeout(r, 600)); continue; }
+        }finally{ clearTimeout(timer); }
+      }
+      throw new Error(this.netErrText(lastErr));
+    },
+    // 把浏览器/运行时的网络异常翻成用户看得懂的一句话。
+    //
+    // ⚠️ 原来这里直接把 ``e.message`` 抛给界面，于是 Chrome 下用户看到的就是
+    // 一行英文 ``Failed to fetch`` —— 既不知道发生了什么，也不知道该干什么。
+    // 三种形态都要认：超时（AbortError）、连接中断（Failed to fetch /
+    // NetworkError / Safari 的 Load failed）、其它。
+    netErrText(e){
+      const name = (e && e.name) || '';
+      const msg = (e && e.message) || '';
+      if (name === 'AbortError') return '请求超时（20 秒无响应），请检查网络后重试';
+      if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(msg))
+        return '网络连接中断，请检查网络后重试';
+      return msg || '网络异常，请稍后重试';
+    },
+    errText(data, status){
+      const d = data && data.detail;
+      if (typeof d === 'string' && d) return d;
+      if (Array.isArray(d)){
+        return d.map(it => {
+          const loc = Array.isArray(it && it.loc) ? it.loc.join('.') : '';
+          return (loc ? loc + '：' : '') + ((it && it.msg) || JSON.stringify(it));
+        }).join('；');
+      }
+      if (d && typeof d === 'object'){
+        try { return JSON.stringify(d); } catch(e){ /* 落到下面 */ }
+      }
+      return 'HTTP ' + status;
+    },
+    switchReg(v){
+      this.regMode = !!v;
+      this.err = '';
+      if (v){
+        // 从登录态切过来时，把已经填的用户名带过去，少打一遍
+        if (!this.regForm.username) this.regForm.username = this.loginForm.username || '';
+      }else{
+        if (!this.loginForm.username) this.loginForm.username = this.regForm.username || '';
+      }
+    },
+    async doLogin(){
+      const u = (this.loginForm.username||'').trim();
+      if (!u || !this.loginForm.password){ this.err = '请填写用户名和密码'; return; }
+      await this.loginWith(u, this.loginForm.password);
+    },
+    // 登录并进入主体。注册成功后也走这里，实现「注册完直接进，不用再输一遍」。
+    async loginWith(username, password){
+      this.busy = true; this.err = '';
+      try{
+        // 登录不走 api()：那条封装把 401 当成"令牌失效，回登录态"，
+        // 而登录接口的 401 恰恰是"用户名或密码错"，必须原样报给用户。
+        // 但**超时与错误翻译要和 api() 一致** —— 否则登录这一步仍是
+        // 无限等待 + 英文 Failed to fetch，而它偏偏是用户最常走的入口。
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 20000);
+        let r;
+        try{
+          r = await fetch('/api/auth/login', {
+            method:'POST',
+            signal: ac.signal,
+            headers:{'Content-Type':'application/json', 'X-Client':'web'},
+            body: JSON.stringify({username: username, password: password})
+          });
+        }finally{ clearTimeout(timer); }
+        const d = await r.json();
+        if (!r.ok) throw new Error((d && typeof d.detail === 'string' && d.detail) || '登录失败');
+        this.token = d.access_token;
+        this.user = {username:d.username, id:d.user_id, is_admin:d.is_admin};
+        localStorage.setItem('elder_token', this.token);
+        localStorage.setItem('elder_user', JSON.stringify(this.user));
+        await this.loadAll();
+      }catch(e){ this.err = this.netErrText(e); }
+      finally{ this.busy = false; }
+    },
+    // 注册：POST /api/auth/register 无鉴权，成功返 201 + UserOut（不含 token），
+    // 所以紧接着用同一份用户名密码调登录接口拿 token。
+    async doRegister(){
+      const f = this.regForm;
+      const u = (f.username||'').trim();
+      if (u.length < 3 || u.length > 64){ this.err = '用户名需 3-64 个字符'; return; }
+      if ((f.password||'').length < 6){
+        // 后端 min_length=6 会返 422，这里先拦下，给用户一句人话
+        this.err = '密码至少 6 位'; return;
+      }
+      if (f.password !== f.password2){ this.err = '两次输入的密码不一致'; return; }
+      if (f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim())){
+        this.err = '邮箱格式不正确'; return;
+      }
+      this.busy = true; this.err = '';
+      try{
+        await this.api('/api/auth/register', {
+          method:'POST',
+          body: JSON.stringify({
+            username: u, password: f.password,
+            nickname: (f.nickname||'').trim(),
+            phone: (f.phone||'').trim(),
+            email: (f.email||'').trim()
+          })
+        });
+        await this.loginWith(u, f.password);
+        if (this.token){
+          this.regForm = {username:'', nickname:'', password:'', password2:'', phone:'', email:''};
+          this.loginForm = {username:u, password:''};
+        }
+      }catch(e){
+        // 服务端「是否开放公开注册」开关关闭时返 403 + 中文 detail
+        // （config.REGISTER_CLOSED_DETAIL，注释里写明就是给前端直接弹的）：
+        // 有中文就原样显示后端原文，只有拿不到人话（裸 HTTP 403/404）时才回落到
+        // 固定文案 —— 绝不把状态码或堆栈甩给用户，也不白屏。
+        const m = (e && e.message) || '';
+        this.err = /[一-龥]/.test(m) ? m
+          : (/403|404/.test(m) ? '当前未开放自助注册，请联系管理员' : m);
+      }finally{ this.busy = false; }
+    },
+    logout(){ this.token=''; localStorage.removeItem('elder_token'); },
+    async loadAll(){
+      this.err = '';
+      // 音色清单与其余概览一起并行拉：编辑形象/角色的弹窗一打开就要用它，
+      // 等用户点开再拉会闪一下空下拉。
+      await Promise.all([this.loadDevices(), this.loadAvatars(), this.loadLightMeta(),
+                         this.loadRoles(), this.loadVoiceOptions()]);
+      if (this.curDeviceId) await this.loadReminders();
+    },
+
+    // -------- 设备 --------
+    async loadDevices(){
+      try{
+        const r = await this.api('/api/devices'); if(!r) return;
+        this.devices = r;
+        if (!this.curDeviceId && r.length) this.curDeviceId = r[0].id;
+        // 时区是**增强信息**，不 await：设备表先渲染出来，时区那格随后填上。
+        // await 在这里等于让"时区接口慢"变成"整张设备表慢"。
+        this.loadDevTzAll();
+      }catch(e){ this.err = '设备列表加载失败：' + e.message; }
+    },
+    // createDevice()（按 MAC 登记设备）已删：它与 bindDeviceByCode 结果重复，
+    // 且要求的 MAC 用户拿不到。详见 devices 页顶部注释。
+    // 激活码绑定：客户端只做「去分隔符 + 长度 7」的粗筛，
+    // 真正的 Luhn 校验位由服务端判定（security.verify_activation_code），
+    // 这里不重复实现，避免两套规则漂移。
+    // ⚠️ 长度必须与 config.ACT_CODE_LEN 一致（6 位随机 + 1 位 Luhn = 7）。
+    // 曾在这里写死 13（旧的「1 字母 + 12 数字」格式），服务端改成 7 位后
+    // 这一行把**所有**合法码都拦在了前端 —— 网页端绑定功能完全不可用。
+    async bindDeviceByCode(){
+      const code = (this.bindForm.code||'').replace(/\D/g,'');
+      if (code.length !== 7){
+        this.err = '激活码应为 7 位数字，当前 ' + code.length + ' 位';
+        return;
+      }
+      this.busy = true; this.err = '';
+      try{
+        const body = {code: code};
+        if (this.bindForm.device_id) body.device_id = this.bindForm.device_id.trim();
+        if (this.bindForm.alias) body.alias = this.bindForm.alias.trim();
+        const r = await this.api('/api/devices/bind', {method:'POST', body:JSON.stringify(body)});
+        if (!r) return;
+        this.bindForm = {code:'', device_id:'', alias:''};
+        await this.loadDevices();
+        this.err = '';
+        this.bindMsg = '已绑定设备「' + r.name + '」，可在下方列表中看到它';
+      }catch(e){ this.err = '绑定失败：' + e.message; }
+      finally{ this.busy = false; }
+    },
+    // 管理员联系邮箱（「忘记用户名」时唯一求助通道）。无鉴权只读接口。
+    // 三种"拿不到"都必须静默留空，退化成只显示文字的提示：
+    //   ① 请求失败 / 非 200（老镜像上这个接口还是 404）；
+    //   ② 后端把来源改成读管理端 SMTP 配置后，可能返回空串；
+    //   ③ 字段缺失或类型不对（null / 数字）。
+    // 绝不能因为这一个字段取不到就把整页打成错误态，也绝不能拼出 "mailto: "。
+    // 注意：supportEmail 保持空串时，模板里 v-if="supportEmail" 为假 ⇒ 不渲染 mailto。
+    async loadSupportEmail(){
+      try{
+        const r = await fetch('/api/support-contact', {headers:{'X-Client':'web'}});
+        if (!r.ok) return;
+        const d = await r.json();
+        if (d && typeof d.email === 'string' && d.email.trim()){
+          this.supportEmail = d.email.trim();
+        }
+      }catch(e){ /* 静默：帮助文案仍可用 */ }
+    },
+    async applyAvatar(d, ev){
+      const v = ev.target.value;
+      try{
+        if (v) await this.api('/api/avatars/'+v+'/apply/'+d.id, {method:'POST'});
+        else await this.api('/api/devices/'+d.id, {method:'PATCH', body:JSON.stringify({avatar_id:0})});
+        await this.loadDevices();
+      }catch(e){ this.err = e.message; }
+    },
+    async bindAgent(d, ev){
+      const v = Number(ev.target.value);
+      if (!v){ return; }
+      try{
+        await this.api('/api/devices/'+d.id+'/agent', {method:'POST', body:JSON.stringify({role_id:v})});
+        // 必须回读设备列表：下拉的选中值是从 devices[].agent_id 推出来的，
+        // 只改本地变量会让它停在上一个值上，看起来又像"没生效"。
+        await this.loadDevices();
+      }catch(e){ this.err = e.message; await this.loadDevices(); }
+    },
+    async removeDevice(d){
+      if (!confirm('删除设备「'+d.name+'」及其全部提醒？')) return;
+      try{
+        await this.api('/api/devices/'+d.id, {method:'DELETE'});
+        await this.loadDevices();
+      }catch(e){ this.err = e.message; }
+    },
+    copy(t){ navigator.clipboard && navigator.clipboard.writeText(t); },
+
+
+    // -------- 提醒（与管理后台同一套表单与端点）--------
+    async loadReminders(){
+      if (!this.curDeviceId) return;
+      try{
+        // include_deleted=1：已删除的提醒**仍要列出来**（带「已删除」标签 + 恢复按钮）。
+        // 不传的话它们会凭空消失，用户会以为"数据丢了"，而不是"我删了、还能恢复"。
+        const r = await this.api('/api/reminders?device_pk='+this.curDeviceId+'&include_deleted=1');
+        if (r) this.reminders = r;
+        const e = await this.api('/api/devices/'+this.curDeviceId+'/events?limit=50');
+        if (e) this.events = e;
+      }catch(e){ this.err = '提醒加载失败：' + e.message; }
+    },
+    // 切「当前提醒 / 操作历史」。进历史才拉流水（重页按需加载，与其它 tab 一致）。
+    switchRView(v){
+      this.rView = v;
+      if (v === 'history') this.loadAudits(true);
+    },
+    // 操作历史。reset=true 从头拉（首次进入 / 恢复后刷新），false 是「加载更多」。
+    async loadAudits(reset){
+      if (!this.curDeviceId) return;
+      this.rAuditLoading = true;
+      try{
+        const offset = reset ? 0 : this.rAudits.length;
+        const list = await this.api('/api/reminders/audits?device_pk=' + this.curDeviceId
+                                    + '&limit=100&offset=' + offset);
+        const arr = list || [];
+        this.rAudits = reset ? arr : this.rAudits.concat(arr);
+        // 后端没给总数：这一页装满 100 条就认为可能还有下一页。
+        // 少给一次"加载更多"按钮，好过给一个点了没反应的按钮。
+        this.rAuditHasMore = arr.length >= 100;
+      }catch(e){
+        this.err = '操作历史加载失败：' + e.message;
+        this.rAuditHasMore = false;
+      }finally{ this.rAuditLoading = false; }
+    },
+    loadMoreAudits(){ this.loadAudits(false); },
+    // 操作人：actor_name 为空时退回 via_label（例如「手机 APP」）。
+    // 两个都空才显示破折号 —— 绝不显示空白格，那看起来像"系统干的"。
+    auditActor(a){
+      if (!a) return '—';
+      return a.actor_name || a.via_label || a.via || '—';
+    },
+    // 动作配色：删除必须最扎眼（用户来历史里就是找它），恢复用绿色（做对了事）。
+    auditTone(a){
+      const act = a && a.action;
+      if (act === 'delete') return 'bad';
+      if (act === 'restore') return 'ok';
+      if (act === 'create' || act === 'update') return '';
+      return 'warn';
+    },
+    async restoreReminder(r){
+      if (!r || !r.id) return;
+      try{
+        await this.api('/api/reminders/'+r.id+'/restore', {method:'POST'});
+        this.flash = '已恢复提醒「' + (r.title || '') + '」';
+        await this.loadReminders();
+        // 历史视图若正开着，流水里也要出现这条 restore —— 否则用户刚恢复，
+        // 回头一看历史里没有"恢复"记录，会怀疑到底成没成。
+        if (this.rView === 'history') await this.loadAudits(true);
+      }catch(e){ this.err = '恢复失败：' + e.message; }
+    },
+    // 历史行上的恢复：那里只有 reminder_id + 当时的标题快照，拼成 restoreReminder 认识的形状。
+    restoreFromAudit(a){
+      return this.restoreReminder({id: a.reminder_id, title: a.title});
+    },
+    blankReminder(){
+      return { title:'', speak_text:'', rtype:0, schedule_kind:1,
+        times_of_day:['08:00'], weekdays:[], month_days:[], interval_days:1,
+        once_date:null, start_date:null, end_date:null, dose:'',
+        // medicines 必须显式给 []：saveReminder 是**整包提交**（POST 会把 body
+        // 直接展开成 ORM 行）。少了这个键，新建时 medicines 会落到服务端默认值
+        // —— 现在默认值也是空数组，但"靠服务端默认"在 PATCH 改成
+        // exclude_unset 之后会变成"这个键压根没发"，行为就取决于接口实现。
+        medicines:[],
+        require_confirm:true, repeat_interval_min:10, repeat_times:3,
+        escalate_after_min:30, confirm_methods:['voice','button'], enabled:true };
+    },
+    // 药物行编辑器：加/删一味药。上限 4 与服务端 schemas.MAX_MEDICINES 一致。
+    addMedicine(){
+      if (!Array.isArray(this.rForm.medicines)) this.rForm.medicines = [];
+      if (this.rForm.medicines.length >= 4) return;
+      this.rForm.medicines.push({name:'', dose:''});
+    },
+    removeMedicine(i){
+      if (!Array.isArray(this.rForm.medicines)) return;
+      this.rForm.medicines.splice(i, 1);
+    },
+    // 一条记录的「逐味显示」：有剂量就带上，没有就只显示药名。
+    //
+    // 三种情况（与 APP 的 pages/home、pages/schedule 同款规则）：
+    //   · 有 medicines → 「降压药 1片 · 二甲双胍 0.5g」
+    //   · medicines 空但有老 dose（服务端老版本 / 老数据）→ 直接显示 dose
+    //   · 两者都空 → 空串，模板 v-if 整行不渲染
+    //
+    // 另有去重：只有一味药、且药名就是 title（老数据派生的典型形态 —— 服务端
+    // 把 title + dose 派生成 [{name: title, dose}]）时只显示剂量，否则标题下面
+    // 会再重复一遍同样的药名（「降压药 / 降压药 1 片」）。
+    //
+    // 提醒列表里 medicines 一定非空（服务端 ReminderOut 已按 dose 派生过），
+    // 所以回退分支不会让列表多出内容；它服务的是首页 items —— 那里
+    // title 常常只是「早饭后」这种规则名，光有它看不出吃哪几味、吃多少。
+    medText(r){
+      const list = ((r && r.medicines) || [])
+        .filter(m => ((m && m.name) || '').trim());
+      if (list.length){
+        if (list.length === 1 && (list[0].name || '').trim() === ((r && r.title) || '').trim())
+          return (list[0].dose || '').trim();
+        return list.map(m => {
+          const name = (m.name || '').trim();
+          const dose = (m.dose || '').trim();
+          return dose ? name + ' ' + dose : name;
+        }).filter(Boolean).join(' · ');
+      }
+      return ((r && r.dose) || '').trim();
+    },
+    editReminder(r){
+      this.rForm = r ? JSON.parse(JSON.stringify(r)) : this.blankReminder();
+      this.timesText = (this.rForm.times_of_day||[]).join(', ');
+      this.weekText = (this.rForm.weekdays||[]).join(',');
+      this.monthText = (this.rForm.month_days||[]).join(',');
+      this.rBox = true;
+      // 每次打开弹窗都重拉一次：设备可能刚换过网络（出差、搬家），
+      // 缓存的时区会让提示条说错地方 —— 而这条提示正是给"人不在国内"用的。
+      this.loadDevTz();
+    },
+    // 拉「这台设备按哪个时区」。失败**只影响提示条 / 表格里的那一格**，
+    // 绝不影响保存：查不到就不显示，用户照常能建提醒（服务端照样按设备时区落库）。
+    // 把一次只读的辅助请求做成保存的前置条件，等于让"提示查不到"变成
+    // "提醒建不了"。
+    //
+    // force=true 时忽略缓存重拉 —— 打开提醒弹窗时用：设备可能刚换过网络
+    // （出差、搬家），缓存的时区会让提示条说错地方，而这条提示正是给
+    // "人不在国内"用的。
+    async loadDevTzFor(id, force){
+      if (!id) return null;
+      if (!force && this.devTzMap[id]) return this.devTzMap[id];
+      try{
+        const t = await this.api('/api/devices/'+id+'/timezone');
+        if (t) this.devTzMap[id] = t;     // Vue 3 是 Proxy 响应式，直接赋值即可
+        return t || null;
+      }catch(e){
+        return null;
+      }
+    },
+    async loadDevTz(){
+      if (!this.curDeviceId) return;
+      await this.loadDevTzFor(this.curDeviceId, true);
+    },
+    // 设备表加载完后逐台补时区。**串行**而不是 Promise.all：
+    // 家里设备本来就只有一两台，并发省不了多少，反而在弱网下同时压 3 个请求，
+    // 更容易整页卡在"正在读取"。单台失败不影响其它台。
+    async loadDevTzAll(){
+      for (const d of this.devices){
+        if (!this.devTzMap[d.id]) await this.loadDevTzFor(d.id);
+      }
+    },
+    async saveReminder(){
+      this.rForm.times_of_day = this.timesText.split(/[,，\s]+/).filter(Boolean);
+      this.rForm.weekdays = this.weekText.split(/[,，\s]+/).filter(Boolean).map(Number);
+      this.rForm.month_days = this.monthText.split(/[,，\s]+/).filter(Boolean).map(Number);
+      const body = JSON.parse(JSON.stringify(this.rForm));
+      // 药名空着的行直接丢掉：用户点了「+ 添加一种药」没填就保存时，
+      // 留着会变成一条 name='' 的脏数据（服务端 name 没有 min_length，
+      // 列表上就是一行空白）。**只按药名判**：只有剂量没有药名的行没有意义。
+      body.medicines = (body.medicines || [])
+        .map(m => ({name:(m.name||'').trim(), dose:(m.dose||'').trim()}))
+        .filter(m => m.name);
+      delete body.id; delete body.device_id; delete body.creator_id;
+      delete body.created_at; delete body.updated_at; delete body.next_fire_at;
+      try{
+        if (this.rForm.id){
+          await this.api('/api/reminders/'+this.rForm.id, {method:'PATCH', body:JSON.stringify(body)});
+        }else{
+          await this.api('/api/reminders?device_pk='+this.curDeviceId, {method:'POST', body:JSON.stringify(body)});
+        }
+        this.rBox = false; await this.loadReminders();
+      }catch(e){ this.err = e.message; }
+    },
+    async toggleReminder(r){
+      try{
+        await this.api('/api/reminders/'+r.id+'/toggle', {method:'POST'});
+        await this.loadReminders();
+      }catch(e){ this.err = e.message; }
+    },
+    async removeReminder(r){
+      // 文案直接回应"删了还能不能找回来"：这是用户的原始诉求，也是软删除
+      // 唯一需要用户知道的事。只写"确定删除？"会让人以为不可逆而不敢删。
+      if (!confirm('删除提醒「'+r.title+'」？\n删除后仍可在「操作历史」里查到，并可恢复。')) return;
+      try{
+        await this.api('/api/reminders/'+r.id, {method:'DELETE'});
+        await this.loadReminders();
+        if (this.rView === 'history') await this.loadAudits(true);
+      }catch(e){ this.err = e.message; }
+    },
+
+    // -------- 记忆 --------
+    async loadMemory(){
+      this.err = '';
+      try{
+        const [list, tone, prompt] = await Promise.all([
+          this.api('/api/memory?limit=100'),
+          this.api('/api/memory/persona/profile'),
+          this.api('/api/memory/persona/prompt')
+        ]);
+        this.memories = list || [];
+        this.tone = tone;
+        this.personaPrompt = (prompt && prompt.detail) || '';
+      }catch(e){ this.err = '记忆加载失败：' + e.message; }
+    },
+    async removeMemory(m){
+      if (!confirm('删除这条记忆？删除后机器人不会再提起它。')) return;
+      try{
+        await this.api('/api/memory/'+m.id+'?reason=' + encodeURIComponent('家属在用户端删除'),
+                       {method:'DELETE'});
+        await this.loadMemory();
+      }catch(e){ this.err = e.message; }
+    },
+
+    // -------- 音色（形象 / 角色共用的下拉清单） --------
+    async loadVoiceOptions(){
+      try{
+        const o = await this.api('/api/providers/voice-options');
+        if (o) this.voiceOpts = o;
+      }catch(e){
+        // 拿不到清单**不阻塞页面**：voiceIsCustom 会退回手填输入框。
+        // 但要留一句人话，否则用户看到的是"音色变成一个空框"，不知道为什么。
+        this.voiceOpts = {voices:[], default_voice:'', allow_custom:true,
+                          custom_hint:'音色清单读取失败（' + e.message + '），请手动填写音色名。'};
+      }
+    },
+    // 音色 id -> 人看得懂的名字。查不到就原样返回 id ——
+    // 库里存着一个当前清单里没有的音色时，至少还能看见它是什么。
+    voiceLabel(id){
+      if (!id) return '—';
+      const hit = this.voiceOptions.filter(v => String(v.id) === String(id))[0];
+      if (hit) return hit.name || hit.id;
+      // 查不到 = 这个音色已经不在当前语音服务的清单里（后台换厂商/删音色）。
+      // 不能原样显示 ID —— 那看起来跟「正常选了一个音色」一模一样，
+      // 而实际上设备侧 _shape_ok_voice() 早把它置空了，老人听到的是默认音色。
+      // 「显示的值 ≠ 生效的值」是最难被发现的一类假象，必须显式标出来。
+      // 后端拿不到清单时（voiceOpts 为 null / allow_custom）不标 —— 那种情况下
+      // 手填音色名是正当用法，标「已失效」反而是误报。
+      const known = this.voiceOpts && !this.voiceOpts.allow_custom
+                 && (this.voiceOpts.voices || []).length > 0;
+      return known ? (id + '（已失效，将用默认音色）') : id;
+    },
+    // 把「已经不在清单里」的音色换回后台给的默认音色，返回是否发生了回落。
+    //
+    // 为什么必须做：换过 TTS 厂商、或某个音色下架之后，库里还留着旧值。
+    // 直接把它塞进 <select> 会显示成空白（选中项不存在），用户以为音色丢了；
+    // 而后端 _shape_ok_voice() 又会因为形态不符把它静默置空 —— 于是
+    // "界面上写着 A、实际用的是厂商默认 B"。这里显式回落并提示，两边才一致。
+    // 自建服务（allow_custom）没有清单可比，原样保留。
+    clampVoice(obj){
+      const o = this.voiceOpts;
+      if (!o || o.allow_custom || !obj) return false;
+      const cur = String(obj.tts_voice || '');
+      if (!cur) return false;                       // 空 = 跟随，合法
+      if (this.voiceOptions.some(v => String(v.id) === cur)) return false;
+      obj.tts_voice = o.default_voice || '';
+      return true;
+    },
+    setFlash(msg){
+      this.flash = msg || '';
+      if (this._flashTimer) clearTimeout(this._flashTimer);
+      if (msg) this._flashTimer = setTimeout(() => { this.flash = ''; }, 8000);
+    },
+
+    // -------- 形象 --------
+    async loadAvatars(){
+      try{
+        const r = await this.api('/api/avatars'); if(r) this.avatars = r;
+      }catch(e){ this.err = '形象列表加载失败：' + e.message; }
+    },
+    // 灯效元数据：7 个状态、5 种动效、安全色板 + "随机"哨兵、
+    // 亮度/间隔的取值范围。全部由后端下发 —— 固件按 key / effect 字符串匹配，
+    // 前端写死一份必然漂移。
+    async loadLightMeta(){
+      try{
+        const r = await this.api('/api/avatars/light-presets'); if (!r) return;
+        this.lightStates  = r.states || [];
+        this.lightEffects = r.effects || [];
+        this.lightColors  = r.colors || [];
+        const rnd = r.random || {};
+        this.lightRandomRgb = rnd.rgb || '#000000';
+        this.lightRandomEffects = rnd.effects || [];
+        this.lightMeta    = r;
+        // 元数据可能比弹窗晚到（loadAll 是并行拉的）。那一刻 lightStates 已经
+        // 有值、aForm.emotion_lights 还是 {} —— 模板会在 undefined 上取 .effect
+        // 直接抛渲染错误，整个弹窗变空白。补一次归一即可，成本为零。
+        if (this.aBox && this.aForm){ this.fillLights(); }
+      }catch(e){ this.err = '灯效元数据加载失败：' + e.message; }
+    },
+    // 颜色的展示名：关灯不显示色名，随机显示"随机"，色板内的显示中文名，
+    // 其余（老数据里手填过的颜色）原样显示 hex —— 不要显示成空，
+    // 那会让人以为颜色丢了。
+    lightColorLabel(l){
+      if (!l || !l.effect || l.effect === 'off') return '';
+      if (l.rgb === this.lightRandomRgb) return '随机';
+      const hex = String(l.rgb || '').toUpperCase();
+      const c = (this.lightColors || []).filter(x => String(x.rgb).toUpperCase() === hex)[0];
+      return c ? c.name : String(l.rgb || '');
+    },
+    lightColorName(key){
+      return this.lightColorLabel(this.aForm.emotion_lights[key]) || '—';
+    },
+    // 形象列表那一列的灯效摘要：只看待机与提醒两个状态。
+    lightSummary(a){
+      const lights = (a && a.emotion_lights) || {};
+      const one = (k, label) => {
+        const l = lights[k] || {};
+        if (!l.effect) return label + ' —';
+        if (l.effect === 'off') return label + ' 关闭';
+        const e = (this.lightEffects || []).filter(x => x.effect === l.effect)[0];
+        const name = this.lightColorLabel(l);
+        return label + ' ' + (e ? e.label : l.effect) + (name ? '·' + name : '');
+      };
+      return one('neutral', '待机') + ' / ' + one('alert', '提醒');
+    },
+    // 保证 emotion_lights 7 个状态 × 4 个字段都在。
+    fillLights(){
+      const src = this.aForm.emotion_lights || {};
+      const out = {};
+      this.lightStates.forEach(st => {
+        const d = (this.lightMeta.defaults || {})[st.key] || {};
+        const cur = src[st.key] || {};
+        out[st.key] = {
+          rgb: cur.rgb || d.rgb || '#4A90D9',
+          effect: cur.effect || d.effect || 'breath',
+          brightness: Number(cur.brightness || d.brightness || 100),
+          interval_ms: Number(cur.interval_ms || d.interval_ms || 800),
+        };
+      });
+      this.aForm.emotion_lights = out;
+    },
+    lightHasInterval(key){
+      const eff = (this.aForm.emotion_lights[key] || {}).effect;
+      const e = (this.lightEffects || []).filter(x => x.effect === eff)[0];
+      return !!(e && e.interval);
+    },
+    // 换效果。**必须顺带处理"随机色"**：先选"星光 + 随机"再改成"常亮"，
+    // rgb 还留着 #000000，而固件对常亮/呼吸的 color==0 就是**灯灭** ——
+    // 界面显示"随机"、实际不亮，是最难排查的一种。
+    pickEffect(key, ev){
+      const eff = ev.target.value;
+      const l = this.aForm.emotion_lights[key];
+      if (!l) return;
+      l.effect = eff;
+      if (l.rgb === this.lightRandomRgb
+          && (this.lightRandomEffects || []).indexOf(eff) < 0){
+        l.rgb = (this.lightColors[0] || {}).rgb || '#FFE9C4';
+      }
+    },
+    // 打开颜色弹窗。坐标按按钮 getBoundingClientRect 算并夹在视口内：
+    // 表格最后一行靠页面底部时，往下弹会被浏览器裁掉，看起来像"点了没反应"。
+    openLightColor(key, ev){
+      const l = this.aForm.emotion_lights[key];
+      if (!l) return;
+      const r = ev.currentTarget.getBoundingClientRect();
+      const W = 236, H = 220;   // 弹窗宽（与模板 width 一致）与估算高度
+      this.lightPick = {
+        open: true, key: key, rgb: l.rgb,
+        left: Math.max(12, Math.min(r.left, window.innerWidth - W - 12)),
+        top: Math.max(12, Math.min(r.bottom + 6, window.innerHeight - H)),
+        randomAllowed: (this.lightRandomEffects || []).indexOf(l.effect) >= 0,
+      };
+    },
+    applyLightColor(rgb){
+      const l = this.aForm.emotion_lights[this.lightPick.key];
+      if (l) l.rgb = rgb;
+      this.lightPick.open = false;
+    },
+    setLight(key, field, val){
+      const l = this.aForm.emotion_lights[key];
+      if (!l) return;
+      const n = Number(val);
+      if (!isFinite(n)) return;
+      if (field === 'brightness') l.brightness = Math.max(1, Math.min(100, Math.round(n)));
+      else l.interval_ms = Math.max(200, Math.min(5000, Math.round(n)));
+    },
+    editAvatar(a){
+      // 形象不含音色：音色归人格预设。这里不再对 tts_voice 做任何回落/回传，
+      // 提交时也不会带上它 —— 让后端 PATCH 走 exclude_unset 根本不碰那一列。
+      this.aForm = a ? JSON.parse(JSON.stringify(a))
+                     : {name:'', description:'', emotion_lights:{}};
+      delete this.aForm.tts_voice;
+      // 必须在 aBox=true 之前补齐：模板里直接读 emotion_lights[st.key].effect，
+      // 晚一步就会在首帧拿到 undefined 而报错。
+      this.fillLights();
+      this.aBox = true;
+    },
+    async saveAvatar(){
+      if (!this.aForm.name){ this.err = '请填写形象名称'; return; }
+      const body = JSON.parse(JSON.stringify(this.aForm));
+      delete body.id; delete body.record_type; delete body.owner_id; delete body.created_at;
+      // 预置清单没取到时 fillLights 补不出键，此时发空对象会**清掉**
+      // 库里已有的 emotion_lights。宁可这一项不带，也不能拿空值覆盖。
+      if (!body.emotion_lights || !Object.keys(body.emotion_lights).length) delete body.emotion_lights;
+      try{
+        if (this.aForm.id) await this.api('/api/avatars/'+this.aForm.id, {method:'PATCH', body:JSON.stringify(body)});
+        else await this.api('/api/avatars', {method:'POST', body:JSON.stringify(body)});
+        this.aBox = false; await this.loadAvatars();
+      }catch(e){ this.err = e.message; }
+    },
+    async removeAvatar(a){
+      if (!confirm('删除形象「'+a.name+'」？')) return;
+      try{
+        await this.api('/api/avatars/'+a.id, {method:'DELETE'});
+        await this.loadAvatars();
+      }catch(e){ this.err = e.message; }
+    },
+    // 这个形象现在应用在哪些设备上。
+    //
+    // 为什么要显示它：原来那个下拉是**一次性动作**（`:value="''"`，选完立刻弹回
+    // 「选择设备」），接口其实成功了，但界面上没有任何痕迹 —— 用户看到的就是
+    // "选了又跳回去，没生效"。选择器必须能表达"当前状态"，不能只表达"上一次点击"。
+    avatarBoundDevices(avatarId){
+      return this.devices.filter(d => Number(d.avatar_id) === Number(avatarId));
+    },
+    avatarBoundName(avatarId){
+      return this.avatarBoundDevices(avatarId).map(d => d.name).join('、');
+    },
+    avatarBoundDevice(avatarId){
+      const list = this.avatarBoundDevices(avatarId);
+      return list.length ? list[0].id : '';
+    },
+    async applyAvatarTo(a, ev){
+      const v = Number(ev.target.value);
+      if (!v){ return; }
+      this.err = '';
+      try{
+        const r = await this.api('/api/avatars/'+a.id+'/apply/'+v, {method:'POST'});
+        // 先刷设备再提示：下拉的选中值是从 devices 推出来的，
+        // 不刷新的话它会停在上一个形象上，看起来又像"没生效"。
+        await this.loadDevices();
+        const dev = (r && r.device_name) || '该设备';
+        this.setFlash('已把形象「' + a.name + '」应用到「' + dev + '」。'
+                    + '设备下次心跳（最多 5 分钟）后换脸。');
+      }catch(e){ this.err = '应用形象失败：' + e.message; }
+    },
+
+    // -------- 角色 / 人格预设 --------
+    async loadRoles(){
+      this.err = '';
+      try{
+        const [list, specs] = await Promise.all([
+          this.api('/api/roles?scope=all'),
+          this.api('/api/roles/traits')
+        ]);
+        this.rolePresets = (list && list.presets) || [];
+        this.myRoles = (list && list.mine) || [];
+        this.traitSpecs = (specs && specs.traits) || [];
+      }catch(e){ this.err = '角色加载失败：' + e.message; }
+    },
+    parentName(r){
+      if (!r.parent_id) return '原创';
+      const p = this.allRoles.filter(x => x.id === r.parent_id)[0];
+      return p ? p.name : ('母版 #' + r.parent_id);
+    },
+    // 角色 -> 设备的反查。**不维护本地映射**：唯一真源是 devices[].agent_id，
+    // 每次刷新都从接口回读。同一个角色可以绑到多台设备（服务端不禁止），
+    // 所以这里返回数组，下拉显示第一台、旁边的灰字列全部。
+    roleBoundDevices(roleId){
+      return this.devices.filter(d => Number(d.agent_id) === Number(roleId));
+    },
+    roleBoundDevice(roleId){
+      const list = this.roleBoundDevices(roleId);
+      return list.length ? list[0].id : '';
+    },
+    roleBoundName(roleId){
+      return this.roleBoundDevices(roleId).map(d => d.name).join('、');
+    },
+    async bindRoleTo(r, ev){
+      const v = Number(ev.target.value);
+      if (!v){ return; }
+      try{
+        await this.api('/api/devices/'+v+'/agent', {method:'POST', body:JSON.stringify({role_id:r.id})});
+        // 与设备页同一理由：选中态从设备列表推出来，必须回读
+        await this.loadDevices();
+        const dev = this.devices.filter(d => Number(d.id) === v)[0];
+        this.setFlash('已把角色「' + r.name + '」绑定到「' + ((dev && dev.name) || '该设备') + '」。'
+                    + '设备下次心跳（最多 5 分钟）后按这个角色说话。');
+      }catch(e){ this.err = e.message; }
+    },
+    openDerive(r){
+      this.deriveBox = r; this.deriveName = r.name; 
+    },
+    async doDerive(){
+      const name = (this.deriveName||'').trim() || this.deriveBox.name;
+      this.busy = true;
+      try{
+        await this.api('/api/roles/'+this.deriveBox.id+'/derive',
+                       {method:'POST', body:JSON.stringify({name})});
+        this.deriveBox = null;
+        await this.loadRoles();
+      }catch(e){ this.err = e.message; }
+      finally{ this.busy = false; }
+    },
+    editRole(r){
+      // 编辑态显示「母版声明 + 我的覆盖」（traits_effective）。
+      //
+      // ⚠️ 它**只能**是声明值，不能是画像修正后的值：画像是机器人实测出来的
+      // （humor 会被映射成 0.1/0.7 这种不属于任何档位的数），用户既没设过、
+      // 也改不动。2026-11-03 用户实报「保存了重新打开还是旧值」的根因就是
+      // 这里读了画像修正值 —— 保存写进去 0.6，再打开显示 0.1。
+      this.rEdit = r ? JSON.parse(JSON.stringify(r)) : {
+        name:'', description:'', system_prompt:'', tts_voice:'', traits:{} };
+      this.rEdit.traits = Object.assign({}, this.rEdit.traits_effective || this.rEdit.traits || {});
+      this.rEditBase = Object.assign({}, this.rEdit.traits);
+      this.rEditOverlay = Object.keys((r && r.traits) || {});
+      const old = this.rEdit.tts_voice || '';
+      if (this.clampVoice(this.rEdit)){
+        this.setFlash('原音色「' + old + '」已不在当前语音服务的清单里，'
+                    + '已自动改为默认音色「' + this.voiceLabel(this.rEdit.tts_voice) + '」，保存后生效。');
+      }
+      this.rEditBox = true;
+    },
+    closeRole(){ this.rEditBox = false; this.rEdit = null; },
+    // 数值型档位的 value 是**区间上界**（0.3 / 0.6 / 1.0），不是"可选值本身"。
+    // 当前值落在哪一档必须按区间判：取第一个满足 value <= 上界 的档；都不满足
+    // 则取最后一档（最后一档上界就是 max，正常不会走到）。
+    //
+    // 2026-11-03 用户实报「每次打开都提示 0.1 不在任何档位里」：0.1 属于第一档
+    // （0.0~0.3），而旧代码做的是**精确相等**匹配（0.1 !== 0.3）⇒ 既报错，
+    // 三个按钮也全不亮（老人看到"一个都没选中"就以为没设置过）。
+    bandIndex(spec, value){
+      const opts = spec.options || [];
+      if (!opts.length) return -1;
+      const v = Number(value);
+      if (!isFinite(v)) return -1;
+      for (let i = 0; i < opts.length; i++){
+        if (v <= Number(opts[i].value)) return i;
+      }
+      return opts.length - 1;
+    },
+    isBandOn(spec, value){
+      const cur = this.rEdit ? this.rEdit.traits[spec.name] : undefined;
+      if (spec.kind === 'multi'){
+        return Array.isArray(cur) && cur.map(String).indexOf(String(value)) >= 0;
+      }
+      if (spec.kind === 'number'){
+        const opts = spec.options || [];
+        const i = this.bandIndex(spec, cur);
+        return i >= 0 && String(opts[i].value) === String(value);
+      }
+      return String(cur) === String(value);
+    },
+    setBand(spec, value){
+      if (!this.rEdit) return;
+      if (spec.kind === 'multi'){
+        const cur = Array.isArray(this.rEdit.traits[spec.name])
+          ? this.rEdit.traits[spec.name].slice() : [];
+        const i = cur.map(String).indexOf(String(value));
+        // 再点一次就取消 —— 但**不允许取消到空**：空列表等于"什么话题都不许聊"，
+        // 后端会 400，而用户看到的只是一句"保存失败"。
+        if (i >= 0){
+          if (cur.length <= 1){
+            this.err = '「' + spec.label + '」至少要选一项';
+            return;
+          }
+          cur.splice(i, 1);
+        } else {
+          cur.push(value);
+        }
+        // 按 options 的声明顺序排好再写回：顺序不同会被后端当成"改过"。
+        const order = {};
+        (spec.options || []).forEach((o, idx) => { order[String(o.value)] = idx; });
+        cur.sort((a, b) => (order[String(a)] ?? 99) - (order[String(b)] ?? 99));
+        this.rEdit.traits[spec.name] = cur;
+        return;
+      }
+      this.rEdit.traits[spec.name] = value;
+    },
+    bandEffect(spec, value){
+      if (spec.kind === 'multi'){
+        const arr = Array.isArray(value) ? value : [];
+        if (!arr.length) return '⚠️ 至少要选一项话题范围，否则机器人会拒答一切。';
+        return arr.map(v => {
+          const hit = (spec.options || []).filter(o => String(o.value) === String(v))[0];
+          return hit ? (hit.effect || hit.label) : String(v);
+        }).join(' ');
+      }
+      if (spec.kind === 'number'){
+        const opts = spec.options || [];
+        const i = this.bandIndex(spec, value);
+        if (i < 0) return '⚠️ 还没有设置这一项，请选一个档位。';
+        const text = opts[i].effect || opts[i].label;
+        // 超出最高档上界时仍按最后一档说话（prompt 侧就是这么渲染的），
+        // 但**必须说出来** —— 静默按最高档显示等于让用户以为数值被保存成了上界。
+        return Number(value) > Number(opts[opts.length - 1].value)
+          ? text + '（当前数值超出最高档，按最高档处理）' : text;
+      }
+      const hit = (spec.options||[]).filter(o => String(o.value) === String(value))[0];
+      if (!hit) return '⚠️ 当前值 ' + String(value) + ' 不在任何档位里，请选一个档位。';
+      return hit.effect || hit.label;
+    },
+    async saveRole(){
+      if (!this.rEdit.name){ this.err = '请填写角色名称'; return; }
+      // 多选维度（话题范围）不能是空数组：后端会 400，前端先拦下并说清楚是哪一项。
+      const empty = (this.traitSpecs || []).filter(s => s.kind === 'multi')
+        .filter(s => {
+          const v = (this.rEdit.traits || {})[s.name];
+          return !Array.isArray(v) || !v.length;
+        })[0];
+      if (empty){ this.err = '「' + empty.label + '」至少要选一项'; return; }
+      this.busy = true;
+      try{
+        // 派生角色的 traits 列存的是 **overlay**（与母版的差集）：只提交这次
+        // 真的改动过的项。整体提交等于一次保存就把母版那 10 项全抄成自己的
+        // 覆盖，之后再改平台预设这个角色就跟不上了 —— 与页面上那句
+        // 「改哪项就只覆盖哪项」正好相反。
+        // 原创角色的 traits 本身就是完整声明，必须整体提交（后端是整体替换）。
+        let traits = this.rEdit.traits || {};
+        if (this.rEdit.parent_id){
+          const base = this.rEditBase || {};
+          const kept = {};
+          Object.keys(traits).forEach(k => {
+            if (this.rEditOverlay.indexOf(k) >= 0
+                || String(traits[k]) !== String(base[k])) kept[k] = traits[k];
+          });
+          traits = kept;
+        }
+        const body = {name:this.rEdit.name, description:this.rEdit.description||'',
+                      system_prompt:this.rEdit.system_prompt||'',
+                      tts_voice:this.rEdit.tts_voice||'', traits:traits};
+        if (this.rEdit.id){
+          await this.api('/api/roles/'+this.rEdit.id, {method:'PATCH', body:JSON.stringify(body)});
+        }else{
+          await this.api('/api/roles', {method:'POST', body:JSON.stringify(body)});
+        }
+        this.closeRole();
+        await this.loadRoles();
+      }catch(e){ this.err = e.message; }
+      finally{ this.busy = false; }
+    },
+    async restoreRole(r){
+      if (!confirm('把「'+r.name+'」的性格与提示词还原为平台预设当前值？\n' +
+                   '机器人学到的说话习惯会保留。')) return;
+      try{
+        await this.api('/api/roles/'+r.id+'/restore', {method:'POST', body:'{}'});
+        await this.loadRoles();
+      }catch(e){ this.err = e.message; }
+    },
+    async removeRole(r){
+      if (!confirm('删除角色「'+r.name+'」？已绑定它的设备将恢复无人格状态。')) return;
+      try{
+        await this.api('/api/roles/'+r.id, {method:'DELETE'});
+        await this.loadRoles();
+      }catch(e){ this.err = e.message; }
+    },
+
+    // -------- 用量 --------
+    async loadUsage(){
+      this.err = '';
+      try{
+        const q = this.usageFilter ? '?usage=' + encodeURIComponent(this.usageFilter) : '';
+        const [s, rows] = await Promise.all([
+          this.api('/api/usage/summary' + q),
+          this.api('/api/usage/rows?limit=50' + (this.usageFilter ? '&usage=' + encodeURIComponent(this.usageFilter) : ''))
+        ]);
+        this.usageSummary = s;
+        this.usageRows = rows || [];
+      }catch(e){ this.err = '用量统计加载失败：' + e.message; }
+    },
+    usageName(u){
+      return {chat:'对话', light:'轻任务', embed:'向量化', rerank:'重排',
+              vision:'视觉理解', asr:'语音识别', tts:'语音合成',
+              vad:'端点检测'}[u] || u || '—';
+    },
+    // 模型类别：与服务端 model_catalog.USAGE_KIND_LABELS 同一套口径。
+    // 前端留一份兜底是为了「新接口还没上线、老数据还在」时不显示成空白 ——
+    // 服务端下发 kind_label 时以服务端为准（模板里是 `r.kind_label || usageKind(...)`）。
+    usageKind(u){
+      return {chat:'正式对话模型', light:'轻量任务模型', embed:'向量化模型',
+              rerank:'重排模型', vision:'视觉模型', asr:'语音识别',
+              tts:'语音合成', vad:'端点检测'}[u] || '其他';
+    },
+    sourceName(s){
+      return {voice:'设备语音', memory:'记忆整理', web:'网页对话',
+              admin:'后台任务'}[s] || s || '—';
+    },
+
+    // -------- 交互统计 + 今日概况 --------
+    async loadStats(){
+      this.err = '';
+      const id = this.statsDeviceId || (this.devices[0] && this.devices[0].id);
+      if (!id){ this.stats = null; return; }
+      try{
+        this.stats = await this.api('/api/stats/overview?device_pk=' + id + '&days=' + this.statsDays);
+      }catch(e){ this.err = '交互统计加载失败：' + e.message; this.stats = null; }
+    },
+    async loadHome(){
+      try{
+        // home/summary 是三块聚合，故障时不连累统计卡片：各自 try/catch
+        this.home = await this.api('/api/home/summary');
+      }catch(e){ this.err = '今日概况加载失败：' + e.message; }
+    },
+    // 时间点单独格式化：这张表已经按"今天"分组，日期是冗余信息，只留 HH:MM。
+    // 不能用 fmt() —— 那会输出 "2026-10-31 08:00"，一行挤两遍日期。
+    fmtHM(v){
+      if (!v) return '—';
+      const d = new Date(v);
+      if (isNaN(d.getTime())) return String(v);
+      const p = n => String(n).padStart(2,'0');
+      return p(d.getHours()) + ':' + p(d.getMinutes());
+    },
+    // 「还没确认」= 0 待触发 / 1 已响铃 / 3 超时未确认。
+    // 不能写成 state !== 2：那样「已跳过」(4) 会被算进待确认里，
+    // 顶部「待确认 N 项」凭空多出一截，家属会去催一件老人本来就不用做的事。
+    isPendingState(st){ return st === 0 || st === 1 || st === 3; },
+    // 子女代老人确认（POST /api/reminders/{reminder_pk}/confirm）。
+    //
+    // 为什么按 reminder_id 调而不是按实例 id：后端这个接口的入参是**规则** id。
+    // 只传 reminder_id 时后端按"当天已到点的最晚一次"猜（启发式，会点错行），
+    // 所以必须再带上 due_at 精确到那一次（见 confirmForElder 里的注释）。
+    //
+    // 一行待确认的唯一标识。**不能只用 reminder_id**：同一条规则一天可能有
+    // 08:00 和 20:00 两个服药点（server_id 相同、due_at 不同），只按
+    // reminder_id 做 key 会让两行同时显示"提交中…"，也会让确认请求分不清
+    // 该确认哪一次。
+    keyOf(it){
+      return (it && (it.reminder_id + '@' + it.due_at)) || '';
+    },
+    // 确认框文案带上提醒标题：老人一天多条服药规则时，"确认已经吃了吗"
+    // 这种没有主语的问句等于没问。
+    async confirmForElder(it){
+      const title = (it.title || '这条提醒') + '（' + this.fmtHM(it.due_at) + '）';
+      if (!confirm('确认老人已经完成「' + title + '」？')) return;
+      this.err = '';
+      this.confirmingKey = this.keyOf(it);
+      try{
+        // ⚠️ due_at 必须带上：服务端 confirm_now 不传它会按"当天已到点的
+        // 最晚一次"猜，于是点 08:00 那行可能把 20:00 那次确认掉，真正
+        // 没吃的早上那次仍然挂着（2026-10-31 用户实报）。
+        await this.api('/api/reminders/' + it.reminder_id + '/confirm'
+                       + '?due_at=' + encodeURIComponent(it.due_at), {method:'POST'});
+        this.setFlash('已代确认「' + title + '」');
+        // 必须重拉：确认后这条要从「待确认」挪到「已确认」，还要更新顶部计数。
+        await this.loadHome();
+      }catch(e){ this.err = '代确认失败：' + e.message; }
+      finally{ this.confirmingKey = null; }
+    },
+    statsBarHeight(n){
+      const arr = (this.stats && this.stats.series) ? this.stats.series : [];
+      const max = Math.max(1, ...arr.map(s => s.total || 0));
+      return Math.round(8 + ((n || 0) / max) * 100);
+    },
+
+    // -------- 工单 --------
+    async loadTickets(){
+      this.err = '';
+      try{
+        const r = await this.api('/api/support/tickets/mine?limit=50');
+        this.tickets = r || [];
+      }catch(e){ this.err = '工单列表加载失败：' + e.message; }
+    },
+    async submitTicket(){
+      const f = this.tkForm;
+      const email = (f.email||'').trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ this.err = '请填写正确的联系邮箱'; return; }
+      if (!(f.title||'').trim()){ this.err = '请填写问题标题'; return; }
+      if (!(f.content||'').trim()){ this.err = '请填写问题描述'; return; }
+      this.busy = true; this.err = ''; this.tkMsg = '';
+      try{
+        const t = await this.api('/api/support/tickets', {
+          method:'POST',
+          body: JSON.stringify({
+            email: email, title: (f.title||'').trim(), content: (f.content||'').trim(),
+            category: f.category || 'other', device_id: (f.device_id||'').trim()
+          })
+        });
+        this.tkForm = {email:email, title:'', content:'', category:'other', device_id:''};
+        this.tkMsg = '已提交（编号 #' + (t && t.id) + '），管理员会回复到 ' + email;
+        await this.loadTickets();
+      }catch(e){ this.err = '提交失败：' + e.message; }
+      finally{ this.busy = false; }
+    },
+    ticketClass(s){
+      return s === 'resolved' ? 'ok'
+           : (s === 'open' ? 'warn' : (s === 'closed' ? 'bad' : ''));
+    },
+
+    // -------- 账户设置（改密码 / 换邮箱）--------
+    openAccount(){
+      this.acctBox = true; this.acctErr = ''; this.acctMsg = '';
+      this.pwForm = {old_password:'', new_password:'', new_password2:''};
+      this.emailForm = {email: this.user.email || ''};
+    },
+    async changePassword(){
+      const f = this.pwForm;
+      this.acctErr = ''; this.acctMsg = '';
+      if (!f.old_password){ this.acctErr = '请填写当前密码'; return; }
+      if ((f.new_password||'').length < 6){ this.acctErr = '新密码至少 6 位'; return; }
+      if (f.new_password !== f.new_password2){ this.acctErr = '两次输入的新密码不一致'; return; }
+      if (f.new_password === f.old_password){ this.acctErr = '新密码不能与当前密码相同'; return; }
+      this.busy = true;
+      try{
+        // 原密码错误后端返 400（不是 401，避免被请求层当成登录态失效踢出去）
+        await this.api('/api/auth/password', {
+          method:'POST',
+          body: JSON.stringify({old_password:f.old_password, new_password:f.new_password})
+        });
+        this.pwForm = {old_password:'', new_password:'', new_password2:''};
+        this.acctMsg = '密码已修改，下次登录请使用新密码';
+      }catch(e){ this.acctErr = e.message; }
+      finally{ this.busy = false; }
+    },
+    async changeEmail(){
+      this.acctErr = ''; this.acctMsg = '';
+      const email = (this.emailForm.email||'').trim();
+      if (!email){ this.acctErr = '请填写邮箱'; return; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ this.acctErr = '邮箱格式不正确'; return; }
+      this.busy = true;
+      try{
+        // 返回体与 GET /api/auth/me 同构，直接拿返回值刷新本地账户卡片
+        const r = await this.api('/api/auth/email', {method:'PATCH', body:JSON.stringify({email:email})});
+        if (r && r.email){
+          this.user = Object.assign({}, this.user, {email: r.email});
+          localStorage.setItem('elder_user', JSON.stringify(this.user));
+        }
+        this.acctMsg = '绑定邮箱已更新为 ' + email;
+      }catch(e){ this.acctErr = e.message; }
+      finally{ this.busy = false; }
+    },
+
+    // -------- 展示辅助 --------
+    fmt(v){
+      if (!v) return '—';
+      const d = new Date(v);
+      if (isNaN(d.getTime())) return v;
+      const p = n => String(n).padStart(2,'0');
+      return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+    },
+    barHeight(n){
+      const max = Math.max(1, ...(this.usageSummary ? this.usageSummary.by_day.map(s=>s.total_tokens) : [1]));
+      return Math.round(8 + (n / max) * 100);
+    },
+    typeName(t){ return ['服药','日程','喝水','运动','自定义'][t] || '自定义'; },
+    kindName(r){
+      const k = r.schedule_kind;
+      if (k===0) return '一次 '+ (r.once_date||'');
+      if (k===1) return '每天';
+      if (k===2) return '每周 ' + (r.weekdays||[]).map(w=>'一二三四五六日'[w-1]).join('');
+      if (k===3) return '每月 ' + (r.month_days||[]).join('、') + ' 号';
+      if (k===4) return '每 ' + r.interval_days + ' 天';
+      return '—';
+    },
+    stateName(s){ return ['待触发','已响铃','已确认','超时未确认','已跳过'][s] || '—'; },
+    stateClass(s){ return s===2?'ok':(s===3?'bad':(s===1?'warn':'')); },
+    /* 2026-10-27 两档置信度：语音确认=半置信（还要按键复核），
+       语音+按键=全置信。5 是 ConfirmMethod.VOICE_AND_BUTTON，
+       由服务端把同一条的 VOICE 与 BUTTON 两次回执合并得到。 */
+    methodName(m){ return ['—','语音确认','按键','手机端','自动','语音+按键确认'][m] || '—'; },
+    /* 确认方式的颜色档位（与 methodName 配套，只决定 tag 颜色）：
+         按键(2) / 语音+按键(5) = 全置信 → 绿 ok
+         语音(1)              = 半置信 → 黄 warn
+         子女代确认(3)        = 人工介入，单独一类 → 蓝 info
+         自动(4) / 无(0)      = 灰（不加类） */
+    methodClass(m){
+      if (m === 2 || m === 5) return 'ok';
+      if (m === 1) return 'warn';
+      if (m === 3) return 'info';
+      return '';
+    }
+  },
+  watch:{
+    curDeviceId(){
+      // 换设备时历史必须清空重拉：留着上一台设备的流水，用户会以为
+      // 「这台设备也有过这些操作」。列表本来就按 device_pk 过滤，历史同理。
+      this.rAudits = []; this.rAuditHasMore = false;
+      this.loadReminders();
+      if (this.rView === 'history') this.loadAudits(true);
+    },
+    tab(t){
+      // 各页按需加载：登录时只拉设备/形象/角色三个概览页，
+      // 重页（提醒/记忆/用量）进 tab 才拉，失败只红当前页的错误条，不白屏。
+      if (t === 'reminders'){
+        this.loadReminders();
+        if (this.rView === 'history') this.loadAudits(true);
+      }
+      if (t === 'memory') this.loadMemory();
+      if (t === 'usage') this.loadUsage();
+      if (t === 'stats'){ if (!this.statsDeviceId && this.devices.length) this.statsDeviceId = this.devices[0].id; this.loadStats(); this.loadHome(); }
+      if (t === 'support') this.loadTickets();
+    }
+  },
+  async mounted(){
+    // 求助邮箱与登录态无关，**必须在 if (!this.token) return 之前**无条件取一次：
+    // 未登录的登录卡里也有「用户名忘了？」求助块（#loginHelp），而忘记用户名的
+    // 人恰恰只有未登录这一种状态。挪到 loadAll() 里会让这条唯一救命通道对目标
+    // 用户不可见。不 await，不阻塞后续流程，失败静默。
+    this.loadSupportEmail();
+    if (!this.token) return;
+    // token 在但 user 对象不在（如只清了一半 localStorage）：先找 /api/auth/me 补身份
+    if (!this.user || !this.user.id){
+      try{
+        const me = await this.api('/api/auth/me');
+        if (me){
+          this.user = {username:me.username, id:me.id, is_admin:me.is_admin};
+          localStorage.setItem('elder_user', JSON.stringify(this.user));
+        }
+      }catch(e){ this.err = e.message; }
+    }
+    if (this.token) await this.loadAll();
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

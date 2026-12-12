@@ -1,0 +1,150 @@
+# 老人陪伴提醒助手 —— 一键部署（**单一镜像**，默认 SQLite，零外部依赖）
+#
+# ⚠️ 本文件只包含一个服务：elder-server。这不是简化，是刻意设计的项目约束。
+#
+# 历史沿革：早期为快速验证，语音/AI 链路直接复用了 xiaozhi-esp32-server 的官方
+# 容器（profiles: xiaozhi），等于把角色、音色、记忆、大模型调用都放在了第三方进程里。
+# 现在语音链路已改为**自研**（server/app/voice/），与本服务同进程、同端口：
+#   - 设备连的 WebSocket 就是本容器的 /api/voice/v1/ws
+#   - 地址由服务端按请求 Host 自动推导下发（见 _voice_endpoints），无需手工配置
+#   - 因此不再有任何 profile，也不再需要 xiaozhi 那些额外的容器与端口
+#
+# 一个镜像承担全部平台级能力：
+#   业务面   注册/登录/找回密码、账号邮箱、工单、设备管理、配网、提醒日程
+#   语音面   WebSocket 语音链路、ASR/LLM/TTS 编排、MCP 工具、多模型路由
+#   角色面   预置角色与形象、用户自建角色、人格与语气演化、长期记忆
+#
+# ⚠️ 这里**曾有一行「会员面：套餐/订单/人工核销」**，随会员制取消（e264200）
+# 一并删除：不再有会员、订单与收款核销，已授权设备陪聊恒为无限量。
+# 陪聊时长**计量**仍在（`chat_usage` / `chat_quota_config`），它管的是展示与
+# 对账、不再拦人，见 server/app/chat_quota.py 的模块注释。
+#
+# 数据持久化：
+#   命名卷 elder-data 挂到容器 /data，库文件是 /data/elder.db。
+#   `docker compose down` 不会删卷，数据还在；`docker compose down -v` 会连卷一起删。
+#
+# 访问入口：http://localhost:8064 （容器内 8080，对外只映射 8064）
+#
+#   docker compose up -d                        # 默认形态（内置 SQLite）
+#   docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d   # 用户量大时改用 MySQL
+#
+#   注：只有在用户量上来之后才需要接 MySQL，详见 docs/DEPLOY.md。
+#
+services:
+
+  elder-server:
+    build: .
+    container_name: elder-server
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      # 内置 SQLite 的落点：容器里 /data 是命名卷（见下方 volumes）。
+      # 四条斜杠 = sqlite:// + 绝对路径 /data/elder.db，别写成三条（那会变成相对路径）。
+      ELDER_DB: sqlite:////data/elder.db
+      # SQLite 是本地文件，不需要等数据库就绪；这个变量只在切到 MySQL 时才起作用。
+      ELDER_DB_WAIT_SEC: ${ELDER_DB_WAIT_SEC:-180}
+      ELDER_JWT_SECRET: ${ELDER_JWT_SECRET:-please-change-this-secret-in-production}
+      ELDER_CORS: ${ELDER_CORS:-*}
+      # ---------------------------------------------------------------- 展示时区（2026-10-21）
+      # 用户端/设备端按**各自 IP 所在国家/地区**的时区显示，管理后台固定北京时间
+      # （三份口径与判定顺序见 docs/DEPLOY.md §1.15）。
+      #
+      # ⚠️ 必须在这里**逐条透传**：本文件不是 env_file，`.env` 里的变量
+      # 不加进 environment 就到不了容器。漏一条的表现是"配了没用"，
+      # 而 `source` 字段会如实显示 `default` —— 排障时先看它。
+      #
+      # ELDER_GEO_API 是 IP → 国家的查询地址模板，占位符用 **@IP@**
+      # （等价于 `{ip}`；这里用 @IP@ 是因为 docker compose 的 `${VAR:-默认值}`
+      #  插值遇到 `{ip}` 里的 `}` 会**提前截断**，把模板切成半截 URL，
+      #  而截断后的值仍然是个"看起来像地址"的字符串 —— 症状是永远查不到国家）。
+      # **留空 = 关闭网络判定**（注意这里用 `-` 不是 `:-`：`:-` 会把显式空串
+      #  当成"没设置"从而填回默认值，等于这个开关关不掉）。
+      # 打开时客户端 IP 会发给该服务商；注重隐私就给本地 mmdb（ELDER_GEOIP_DB）。
+      ELDER_GEO_API: ${ELDER_GEO_API-https://ipwho.is/@IP@}
+      ELDER_GEO_TIMEOUT_SEC: ${ELDER_GEO_TIMEOUT_SEC:-2.5}
+      ELDER_GEO_CACHE_TTL_SEC: ${ELDER_GEO_CACHE_TTL_SEC:-21600}
+      ELDER_GEO_FAIL_TTL_SEC: ${ELDER_GEO_FAIL_TTL_SEC:-300}
+      ELDER_GEOIP_DB: ${ELDER_GEOIP_DB:-}
+      ELDER_GEO_COUNTRY_HEADER: ${ELDER_GEO_COUNTRY_HEADER:-cf-ipcountry}
+      # ---------------------------------------------------------------- 语音链路
+      # 自研语音链路与本服务同源同端口，设备地址由服务端自动推导，**默认不用配**。
+      # 只有当部署在反代后面、且 Host 头没被正确透传时才需要显式指定，例如：
+      #   ELDER_VOICE_PUBLIC_BASE: https://152.136.230.132
+      # 注意必须给 https（服务端会自动换成 wss），给 ws:// 会导致设备拒绝连接。
+      ELDER_VOICE_PUBLIC_BASE: ${ELDER_VOICE_PUBLIC_BASE:-}
+      # ---------------------------------------------------------------- 部署模式
+      # ELDER_DEPLOY_MODE 三种取值（完整决策表见 docs/DEPLOY.md §4.2）：
+      #   auto   —— 默认，不声明拓扑，按请求现场推导（= 上面的历史行为）
+      #   direct —— 显式声明"公网直暴露 / 反代后置"，推导逻辑同 auto
+      #   tunnel —— Cloudflare Tunnel 等 TLS 前置形态，**必须配对外地址，
+      #              否则容器启动直接失败**（缺地址时设备"能心跳不能说话"）
+      # 三种模式各自怎么配（**取消注释即生效，默认行为不变**）：
+      #
+      #   # ① Cloudflare Tunnel（当前生产形态，iStoreOS + cloudflared）：
+      #   ELDER_DEPLOY_MODE: tunnel
+      #   ELDER_PUBLIC_BASE_URL: ${ELDER_PUBLIC_BASE_URL:-https://152.136.230.132}
+      #   # 想给 WS 单独一个域名（Cloudflare Tunnel 支持多 hostname）再加一行：
+      #   # ELDER_WS_PUBLIC_BASE_URL: ${ELDER_WS_PUBLIC_BASE_URL:-wss://voice-ws.250886.xyz}
+      #
+      #   # ② 公网服务器直暴露（有公网 IP，对外 http://IP:8064）：
+      #   ELDER_DEPLOY_MODE: direct
+      #   #   direct 不需要对外地址 —— 设备按请求 Host 推导 ws://IP:8064，
+      #   #   明文部署下这是对的。风险与取舍见 docs/DEPLOY.md §4.2。
+      #
+      #   # ③ 有头域的反代（Nginx/Caddy 正确透传 Host）：
+      #   #   反代终止 TLS 时 scheme 推导同样不可信（uvicorn 不信任非回环对端的
+      #   #   X-Forwarded-Proto），按 ① 配 tunnel + 对外地址最稳；
+      #   #   若反代确实把源站当明文 HTTP 用，direct 即可。
+      # 旧变量 ELDER_VOICE_PUBLIC_BASE（上面那行）仍然有效，与新变量
+      # ELDER_PUBLIC_BASE_URL 同时配置时以新变量为准并打 WARNING。
+      # ---------------------------------------------------------------- MQTT+UDP（F1，默认关）
+      # 小智协议栈的第二条通道（MQTT 控制面 + AES-128-CTR 加密的 UDP 音频面）。
+      # **默认关闭**：ELDER_MQTT_PORT 留空 = 不起 broker、OTA 不下发 mqtt 段，
+      # 设备继续走 WebSocket。一旦启用，固件会**优先改走 MQTT**
+      # （application.cc:478），等于一次通道切换，不是可选增强。
+      #
+      # ⚠️ Phase 1 只有**明文 MQTT**（8883 的 TLS 需要服务端 IP 短期证书，
+      # 是已声明的后续增量）。开启前必须确认 1883/UDP 只暴露在可信网络：
+      # 明文信道上截获 HMAC 口令即可完整冒充该设备。
+      # 三个变量都要配（少一个就是半开状态，见 docs/DEPLOY.md §MQTT）：
+      #   ELDER_MQTT_PORT: "1883"
+      #   ELDER_MQTT_UDP_PORT: "8884"
+      #   # 反代/隧道后面必须显式给设备可达的 UDP 地址（默认取 MQTT 连接的
+      #   # 本地地址，直暴露场景才对）：
+      #   ELDER_MQTT_UDP_HOST: "152.136.230.132"
+      # 对应端口也要在下面 ports 里放行（取消注释）：
+      #   - "${ELDER_MQTT_PORT:-1883}:1883"
+      #   - "${ELDER_MQTT_UDP_PORT:-8884}:8884/udp"
+      # ---------------------------------------------------------------- 声纹认人（F3，默认关）
+      # 设备端没有认人的代码（这在小智架构里属于云端）。开启后服务端把每段
+      # 语音 POST 给外部声纹服务（3D-Speaker），拿回身份喂给 LLM 做个性化。
+      # **默认关闭**：ELDER_VOICEPRINT_URL 留空 = 不识别，且**行为与没开时
+      # 逐字节一样**（认不出人绝不是降级事故）。
+      # 开启前提有两个（少一个就不识别）：外部声纹服务已部署且健康；
+      # 已在 /api/voice/speakers 登记说话人（家属在 APP 里加）。
+      # ⚠️ Phase 1 只有**明文 HTTP**：key 与家庭音频裸奔，声纹服务应只在
+      # 可信网络（局域网）可达。声纹是生物特征数据，合规义务在部署方
+      # （见 docs/DEPLOY.md §1.14）。
+      #   ELDER_VOICEPRINT_URL: "http://192.168.1.100:8005/voiceprint/health?key=XXXX"
+      #   ELDER_VOICEPRINT_THRESHOLD: "0.4"
+      #   ELDER_VOICEPRINT_TIMEOUT_SEC: "5"
+    volumes:
+      - elder-data:/data
+    # 对外只发布一个端口，默认 8064（8080 常与其它服务冲突）。
+    # 语音 WebSocket 复用这一个端口，不要再开第二个。
+    # MQTT+UDP（F1）默认关闭；启用时把下面两行取消注释（见上方环境变量注释）。
+    ports:
+      - "${ELDER_HTTP_PORT:-8064}:8080"
+      # - "${ELDER_MQTT_PORT:-1883}:1883"
+      # - "${ELDER_MQTT_UDP_PORT:-8884}:8884/udp"
+    networks: [elder-net]
+    security_opt:
+      - seccomp:unconfined
+
+volumes:
+  # 内置 SQLite 库文件所在卷（elder.db）。备份/迁移就是拷这个文件。
+  elder-data:
+
+networks:
+  elder-net:
+    driver: bridge
