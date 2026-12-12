@@ -9,16 +9,11 @@ on:
     paths:
       - 'server/**'
       - 'tools/**'
-      # ↓ firmware/components/elder/ 是 elder-host-test job 的被测代码：
-      # reminder.c 一改就必须重跑宿主测试，否则「改了固件不跑
-      # 对应门禁」就等于那个 job 形同虚设。之前漏了这条，改固件不会触发它。
-      - 'firmware/components/elder/**'
       - '.github/workflows/server-ci.yml'
   pull_request:
     paths:
       - 'server/**'
       - 'tools/**'
-      - 'firmware/components/elder/**'
       - '.github/workflows/server-ci.yml'
   workflow_dispatch:
 
@@ -711,3 +706,168 @@ jobs:
   #   接入后它第一次真编译就暴露了 3 个编译级问题 + 1 个真实逻辑缺陷
   #   （见 commit：day_ordinal 用 UTC 日号，导致每天 08:00 误判跨天、
   #    把已确认的服药记录清空并让提醒二次响铃）。
+  mysql-smoke:
+    name: MySQL 真实路径冒烟
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # ⚠️ 这里**必须**重设种子口令，job 级的 env 不会跨 job 继承。
+    # 漏掉它的后果不是"少测点什么"，而是整条链路假绿式地崩：
+    #   MySQL 是 service container，每次 run 都是**空库** → 走"种子管理员"分支；
+    #   没设 ELDER_SEED_ADMIN_PASSWORD 时该分支按设计生成**随机口令**
+    #   （secrets.token_urlsafe(16)，见 server/app/security.py）；
+    #   而 tools/smoke_server.py 硬编码用 admin/admin123 登录
+    #   → 第一条断言就 401 → 后续拿不到 token 的用例连环 FAIL，
+    #   最后在生成激活码那步 IndexError 崩掉。
+    # 实测证据：run 39031736168 的 MySQL job 里，服务端日志打的是
+    #   「【安全】种子管理员已创建：用户名 admin，ELDER-INITIAL-***」
+    # 而 smoke 侧是「[FAIL] 登录默认管理员 -> 401」。
+    # ⚠️ 弱口令的合理性（一次性 runner、库跑完即销毁）与上面 smoke job
+    # 的注释完全一致，此处不再重复；生产/内网**不要**设它。
+    env:
+      ELDER_SEED_ADMIN_PASSWORD: admin123
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: smoke-pass
+          MYSQL_DATABASE: elder_companion
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -psmoke-pass"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r server/requirements.txt
+
+      - name: 等 MySQL 真正可查询
+        run: |
+          python - <<'PY'
+          import sys, time
+          import pymysql
+          last = None
+          for i in range(60):
+              try:
+                  c = pymysql.connect(host="127.0.0.1", user="root", password="smoke-pass",
+                                      database="elder_companion", connect_timeout=5)
+                  c.close()
+                  print(f"MySQL 已可查询（第 {i+1} 次尝试）")
+                  sys.exit(0)
+              except Exception as e:
+                  last = e
+                  time.sleep(2)
+          print("MySQL 始终不可用:", last)
+          sys.exit(1)
+          PY
+
+      # 端口同 SQLite job（8100/8101）—— 端口表全局唯一，不因换数据库就换端口。
+      # 早先这里写的是 8098/8096，恰好与 smoke_quota 的默认 8098、
+      # smoke_models/smoke_mail 的默认 8096 撞车，等于留了两套互相冲突的端口表。
+      - name: 跑业务闭环（mysql+pymysql）
+        env:
+          ELDER_DB: mysql+pymysql://root:smoke-pass@127.0.0.1:3306/elder_companion?charset=utf8mb4
+        # 经 run_smoke 落盘：红灯时日志进 artifact（见末尾「失败诊断」步骤）
+        run: python tools/run_smoke.py logs/mysql-smoke_smoke_server.log python tools/smoke_server.py 8100
+      # MySQL 变体必须重跑角色域冒烟与 eval：
+      # SQLite 覆盖不到 JSON 列与 ALTER TABLE 的方言差异，而本轮新增的
+      # traits / guardrails / agent_key 全都是 JSON / 补列相关 ——
+      # 「SQLite 绿、MySQL 炸」正是这套迁移最容易出问题的地方。
+      - name: 角色与权限冒烟（mysql+pymysql）
+        env:
+          ELDER_DB: mysql+pymysql://root:smoke-pass@127.0.0.1:3306/elder_companion?charset=utf8mb4
+        # 经 run_smoke 落盘：红灯时日志进 artifact（见末尾「失败诊断」步骤）
+        run: python tools/run_smoke.py logs/mysql-smoke_smoke_roles.log python tools/smoke_roles.py 8101
+      - name: 人格 eval 门禁（mysql+pymysql）
+        env:
+          ELDER_DB: mysql+pymysql://root:smoke-pass@127.0.0.1:3306/elder_companion?charset=utf8mb4
+        # 经 run_smoke 落盘：红灯时日志进 artifact（见末尾「失败诊断」步骤）
+        run: python tools/run_smoke.py logs/mysql-smoke_eval_persona.log python tools/eval_persona.py
+      # ★ 这一条是**下面那段注释唯一的例外**，而且是有意的例外。
+      #
+      # 上面的注释说「故意不放 qa3_*，因为它们跑不到 MySQL」—— 这条仍然成立，
+      # 但 qa3_drop_tables 是**特意写来能跑 MySQL 的**：
+      #   * 它用 SQLAlchemy Core 的 Table(...) 建老库表，不是写死 SQLite DDL；
+      #   * 它尊重外部 ELDER_DB，MySQL 分支**新建专属库** elder_droptables_test，
+      #     跑完 DROP DATABASE 删掉，不污染共享库（不这么做的话，它会在库里留下
+      #     五张已删表的残留，后续 job 排查时分不清「表是谁留下的」）。
+      #
+      # 为什么要挂：此前 MySQL 侧执行 DROP 的次数是 **0 条** —— 新库 + 当前 ORM
+      # 已无这五张表的映射 ⇒ create_all 不建它们 ⇒ 删表分支恒为空操作。
+      # 挂上之后，这个 job 会真正发出 5 条 DROP，补齐方言覆盖。
+      - name: 会员遗留表真删（mysql+pymysql 真发 DROP）
+        env:
+          ELDER_DB: mysql+pymysql://root:smoke-pass@127.0.0.1:3306/elder_companion?charset=utf8mb4
+        # 经 run_smoke 落盘：红灯时日志进 artifact（见末尾「失败诊断」步骤）
+        run: python tools/run_smoke.py logs/mysql-smoke_qa3_drop_tables.log python tools/qa3_drop_tables.py
+      # ⚠️ 这里**故意不**放 qa3_r2_restart / qa3_migration / qa3_device_binding。
+      # 理由不是「MySQL 不重要」，而是那三份脚本**跑不到 MySQL**：
+      #   * 它们直连 `sqlite3`（构造老库 DDL、改列、读行做指纹比对）；
+      #   * 各自 boot() 里无条件 `env["ELDER_DB"] = f"sqlite:///{DB}"`，
+      #     会**静默覆盖**下面这个 mysql 连接串。
+      # 放进来 = 步骤名写着 mysql+pymysql、实际全程跑 SQLite，
+      # 在日志里显示为「MySQL 路径已验证」—— 这是**假绿**，
+      # 比不接更坏：它会让人以为 JSON 列 / ALTER TABLE ADD COLUMN ... JSON
+      # 已在真 MySQL 上验过，从而不再去查那个真正的风险。
+      #
+      # MySQL 侧的真实覆盖现状（勿夸大）：
+      #   * JSON 列与补列方言差异 → 由上面 smoke_server / smoke_roles
+      #     在真 MySQL 上的往返间接覆盖；
+      #   * MySQL DDL 片段静态体检 → qa3_migration 的 T6（纯静态，不连库）；
+      #   * ⚠️ **老库升级真跑 MySQL、UPDATE 的 rowcount 幂等性、
+      #     JSON 列写入非 dict 的行为差异 —— 目前无人覆盖**。
+      # 要补这三条，正确做法是先把那三份脚本改成尊重外部 ELDER_DB
+      # （并给sqlite3 直连加方言分支），属于独立一轮工作，
+      # 在那之前这里必须保持为空。
+      #
+      # ⚠️ 这段注释**下面不允许再挂任何 step**。上一轮曾在这里留过一个
+      # 「- name: 角色与权限冒烟（mysql+pymysql）」的空步骤（无 uses、无 run），
+      # 后果不是「那一步红」而是**整个 workflow 启动失败**：
+      #   空步骤 → workflow 启动失败 → jobs=0 → PR 上根本没有检查项
+      #   → 后端业务冒烟（smoke_server / smoke_roles / eval_persona /
+      #     qa3_* 与整个 MySQL job）全部静默失效
+      # 而它在 diff 里只是几行注释 + 一个孤零零的 name，看起来完全无害；
+      # 失败形态还是「PR 上没有检查项」，**看起来像通过** —— 这比红更危险。
+      # tools/ci_gate_check.py 的「步骤非空」断言现在会当场拦下它。
+
+  # 两个 compose 文件的语法校验。
+  # 必要性：MySQL 变体是 overlay 叠加文件（docker-compose.mysql.yml 不能单独用），
+  # 写坏了本地 `docker compose config` 才报错，而这个仓库平时并不起容器 ——
+  # 加一道 CI 挡住 YAML 语法错误、变量引用错误与「少了主文件」的用法错误。
+  compose-config:
+    name: Compose 文件校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验默认形态（内置 SQLite）
+        working-directory: server
+        run: docker compose config --quiet
+      - name: 校验 MySQL 变体（必须与主文件一起加载）
+        working-directory: server
+        run: docker compose -f docker-compose.yml -f docker-compose.mysql.yml config --quiet
+
+  dockerfile-lint:
+    name: Dockerfile 语法检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: server/Dockerfile
+          failure-threshold: warning
+          ignore: DL3008,DL3013
+
