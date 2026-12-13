@@ -648,6 +648,11 @@ def scan_app_templates() -> None:
     现有全部检查。而正确写法（把跳转放进 script里的具名函数）一眼就能认出来，
     用正则把坏形态钉死，比指望人记住便宜得多。
     """
+    if not APP_SRC.is_dir():
+        # 仓库拆分（2026-12-13）后 app/ 在 voice-avatar-box 仓，APP 扫描
+        # 由其 tools/smoke_app_template_hygiene.py 执行；这里显式跳过。
+        print("  [SKIP] APP 模板扫描：app/ 不在本仓（见 voice-avatar-box 仓）")
+        return
     files = sorted(APP_SRC.rglob("*.vue"))
     if not files:
         check("APP 模板扫描（.vue 至少有一个）", False,
