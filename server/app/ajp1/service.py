@@ -334,11 +334,17 @@ def sync_devices(db, home, devices: list) -> tuple[int, int]:
 
 
 def update_hub_status(db, home, obj: dict) -> None:
-    """网关状态上报：caps + 在线心跳。"""
+    """网关状态上报：caps + 在线心跳。
+
+    在线口径：payload 显式 ``"online": false`` 才置离线（优雅关机
+    前的最后一报）；缺省或 true 置在线。注意 resolve_home 在本函数
+    之前已把 hub_online 置 True，本函数的 False 是最终值。连接断开
+    的离线判定走 set_hub_online，不依赖本主题（broker 无 LWT）。
+    """
     caps = obj.get("caps")
     if isinstance(caps, dict):
         home.hub_caps = caps
-    home.hub_online = True
+    home.hub_online = obj.get("online") is not False
     home.hub_last_seen_at = models.utcnow()
     db.commit()
 

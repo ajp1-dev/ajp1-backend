@@ -72,7 +72,7 @@ from ..security import (
 # 关闭码与 VoiceSession 从本包**再导出**：调用方（main.py 的接线、冒烟）
 # 只需要 `from app.voice import attach`，不该再去摸 session 的内部名字。
 # 用 `as` 形式是显式再导出（ruff 的 F401 对 `X as X` 视为有意导出）。
-from .mqtt_udp import mqtt_section
+from .mqtt_udp import ajp1_mqtt_section, mqtt_section
 from .session import (
     CLOSE_DEVICE_MISMATCH as CLOSE_DEVICE_MISMATCH,
     CLOSE_UNAUTHORIZED as CLOSE_UNAUTHORIZED,
@@ -304,6 +304,25 @@ def _mqtt_section(mac: str, request: Request) -> dict[str, Any] | None:
     return mqtt_section(mac, host)
 
 
+def _ajp1_mqtt_section(mac: str, request: Request) -> dict[str, Any] | None:
+    """OTA 响应的 ``ajp1_mqtt`` 段；**AJP1 未启用时返回 None**。
+
+    与 ``mqtt`` 段刻意解耦（③c）：本段只看 ``ELDER_AJP1_MQTT``，段名
+    独立 ⇒ 存量固件（ota.cc 只认 ``mqtt`` 段）完全忽略它，开 AJP1
+    下发本段**不会**让存量设备切语音通道；``mqtt`` 段仍只看
+    ``ELDER_MQTT_PORT>0``。只给已绑定设备（调用方保证），理由同
+    :func:`_mqtt_section`：AJP1 连接能写家庭事件，无主凭据不发。
+    """
+    if not config.AJP1_MQTT:
+        return None
+    host = _mqtt_endpoint_host(request)
+    if not host:
+        log.warning("AJP1 已启用但推导不出设备可达的 broker 主机，"
+                    "本设备不下发 ajp1_mqtt 段（AJP1 桥保持离线）")
+        return None
+    return ajp1_mqtt_section(mac, host)
+
+
 def _firmware_section() -> dict[str, Any] | None:
     """OTA 响应的 ``firmware`` 段；未配置（任一变量为空）时返回 None。
 
@@ -524,6 +543,13 @@ async def ota_check(
                 payload["mqtt"] = mqtt
                 log.info("OTA：设备 %s 追加下发 mqtt 段（%s），设备将改走 MQTT+UDP",
                          mac, mqtt["endpoint"])
+            # AJP1 独立连接凭据（③c）：段名独立于 mqtt，存量固件忽略，
+            # 不切语音通道；只看 ELDER_AJP1_MQTT，见 _ajp1_mqtt_section。
+            ajp1_mqtt = _ajp1_mqtt_section(mac, request)
+            if ajp1_mqtt is not None:
+                payload["ajp1_mqtt"] = ajp1_mqtt
+                log.info("OTA：设备 %s 追加下发 ajp1_mqtt 段（%s）",
+                         mac, ajp1_mqtt["endpoint"])
             log.info("OTA：设备 %s 已绑定（owner=%s），下发 WS 通道、不发激活码",
                      mac, dev.owner_id)
             return JSONResponse(content=payload)
@@ -729,7 +755,9 @@ async def start_transports() -> None:
     事件循环，且冒烟脚本要能显式控制启停。幂等：重复调用直接返回。
 
     AJP1 与语音 MQTT 解耦：只开 AJP1 时 broker 用默认口 1883 只服务
-    elder/ 主题，OTA 不下发 mqtt 段（存量设备不切语音通道，见 config）。
+    elder/ 主题（语音角色 CONNECT 被拒），OTA 只下发独立的
+    ``ajp1_mqtt`` 段、不下发 ``mqtt`` 段（存量设备不切语音通道）。
+    两者都开时同一 broker 双连接并存，角色按 client_id 前缀隔离。
     """
     global _transports
     if config.MQTT_PORT <= 0 and not config.AJP1_MQTT:

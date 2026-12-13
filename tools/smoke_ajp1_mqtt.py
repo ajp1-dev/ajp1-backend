@@ -12,6 +12,14 @@
 6. ACL：另一家的网关往本家 home 主题发事件（ack 丢弃、不落库）、
    订本家命令主题被拒（0x80）；跨用户 API 访问 404。
 7. 毒丸：坏 JSON / node 不匹配 → ack 丢弃且连接存活，后续合法事件照常。
+8. 双连接（③c）：同 mac 语音连接（GID-elder@@@）与 AJP1 连接
+   （GID-elder-ajp1@@@）并存不互踢；命令只到 AJP1 连接、语音连接
+   只收 devices/p2p hello 且 ping 正常；AJP1 断开 hub 离线而语音
+   连接仍在；语音连接订 elder/ 主题被拒（0x80）。
+9. OTA 凭据下发：已绑定设备拿到 ajp1_mqtt 段（client_id/口令与
+   broker 同源）；只开 AJP1（ELDER_MQTT_PORT=0）时 OTA 有
+   ajp1_mqtt 段（endpoint :1883）但**没有** mqtt 段——存量设备
+   不会被切语音通道。hub/status online:false 置离线、true 置在线。
 
 反向变异（防假绿，本脚本自己跑）
 --------------------------------
@@ -216,10 +224,16 @@ def _lp(text: str) -> bytes:
 
 
 class FakeHub:
-    """最小 MQTT 3.1.1 客户端，只实现网关固件用的那部分。"""
+    """最小 MQTT 3.1.1 客户端，只实现网关固件用的那部分。
 
-    def __init__(self, mac: str) -> None:
+    role="ajp1" 用 AJP1 独立连接 client_id（GID-elder-ajp1@@@），
+    role="voice" 用语音连接 client_id（GID-elder@@@）——双连接靠
+    前缀分角色，口令 HMAC 绑 client_id 全串，两者不可互用。
+    """
+
+    def __init__(self, mac: str, role: str = "ajp1") -> None:
         self.mac = mac
+        self.role = role
         self.sock = socket.create_connection(("127.0.0.1", MQTT_PORT), timeout=10)
         self.buf = b""
         self.inbox: list[tuple[str, bytes]] = []   # 收到的下行 publish
@@ -230,7 +244,8 @@ class FakeHub:
         return self._pid
 
     def connect(self) -> int:
-        client_id = f"GID-elder@@@{self.mac}@@@{self.mac}"
+        tag = "elder-ajp1" if self.role == "ajp1" else "elder"
+        client_id = f"GID-{tag}@@@{self.mac}@@@{self.mac}"
         username = base64.b64encode(b'{"ip":"unknown"}').decode()
         key = hashlib.sha256(
             b"elder-mqtt-signature-v1|" + JWT_SECRET.encode()).digest()
@@ -268,10 +283,15 @@ class FakeHub:
 
     def wait_downlink(self, timeout: float = 10.0) -> tuple[str, bytes] | None:
         """等一条 elder/ 下行；语音 hello（devices/p2p）不是 AJP1 下行，跳过。"""
+        return self.wait_topic("elder/", timeout)
+
+    def wait_topic(self, prefix: str,
+                   timeout: float = 10.0) -> tuple[str, bytes] | None:
+        """等一条指定前缀的下行 publish；其余下行留在 inbox。"""
         deadline = time.time() + timeout
         while time.time() < deadline:
             for i, (topic, payload) in enumerate(self.inbox):
-                if topic.startswith("elder/"):
+                if topic.startswith(prefix):
                     return self.inbox.pop(i)
             try:
                 head, body = self._read_packet(
@@ -280,6 +300,34 @@ class FakeHub:
                 return None
             self._stash(head, body)
         return None
+
+    def drain(self, timeout: float = 1.0) -> list[tuple[str, bytes]]:
+        """收一段时间内到达的全部下行（断言「不该收到」用）。"""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                head, body = self._read_packet(
+                    timeout=max(0.1, deadline - time.time()))
+            except (TimeoutError, socket.timeout):
+                break
+            self._stash(head, body)
+        out, self.inbox = self.inbox, []
+        return out
+
+    def ping(self, timeout: float = 5.0) -> bool:
+        """PINGREQ → 期望 PINGRESP；期间下行入 inbox。连接存活判据。"""
+        self.sock.sendall(_packet(0xC0))
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                head, body = self._read_packet(
+                    timeout=max(0.1, deadline - time.time()))
+            except (TimeoutError, socket.timeout, ConnectionError):
+                return False
+            if head & 0xF0 == 0xD0:
+                return True
+            self._stash(head, body)
+        return False
 
     def _stash(self, head: int, body: bytes) -> None:
         if head & 0xF0 != 0x30:
@@ -468,7 +516,121 @@ def run_checks() -> None:
           and not any(e["event_no"] == 3 and
                       e["payload"].get("event_id", {}).get("seq") == 1000
                       for e in evs))
-    hub.close()
+
+    def hub_online() -> bool:
+        _, body = api("GET", "/api/ajp1/homes", tok1)
+        homes = body.get("homes", [])
+        return bool(homes and homes[0].get("hub_online"))
+
+    # ---- hub/status 在线语义 ----
+    hub.publish_qos1(f"{home_topic}/hub/status",
+                     json.dumps({"v": 1, "online": False}).encode())
+    check("第 9 条 hub/status online:false 置 hub 离线", not hub_online())
+    hub.publish_qos1(f"{home_topic}/hub/status",
+                     json.dumps({"v": 1, "online": True,
+                                 "caps": {"max_devices": 32}}).encode())
+    check("第 9 条 hub/status online:true 置 hub 在线", hub_online())
+
+    # ---- 双连接：同 mac 语音 + AJP1 并存 ----
+    voice = FakeHub(MAC_HUB1, role="voice")
+    vcode = voice.connect()
+    hello = voice.wait_topic("devices/p2p/", timeout=10)
+    check("第 8 条 ★ 同 mac 双连接并存（语音 CONNACK=0 且收到 hello，"
+          "AJP1 连接未被顶掉）",
+          vcode == 0 and hello is not None and hub.ping(),
+          f"vcode={vcode} hello={bool(hello)}")
+    granted = voice.subscribe(f"{home_topic}/device/+/command")
+    check("第 8 条 语音连接订 elder/ 命令主题被拒（0x80）",
+          granted == 0x80, f"granted={granted:#x}")
+    status, cmd2 = api("POST", "/api/ajp1/commands", tok1,
+                       {"device_id": radar_pk, "command": 64,
+                        "data": {"state": 0}})
+    down2 = hub.wait_downlink()
+    voice_got = voice.drain(timeout=1.0)
+    check("第 8 条 ★ 命令只到 AJP1 连接（语音连接无 elder/ 下行）",
+          status == 201 and bool(down2)
+          and json.loads(down2[1]).get("command_id") == cmd2.get("id")
+          and not any(t.startswith("elder/") for t, _ in voice_got),
+          f"down2={bool(down2)} voice_got={[t for t, _ in voice_got]}")
+    check("第 8 条 语音连接不受 AJP1 流量影响（ping 正常）", voice.ping())
+    hub.close()                      # 只断 AJP1 连接
+    offline = False
+    for _ in range(20):
+        if not hub_online():
+            offline = True
+            break
+        time.sleep(0.25)
+    check("第 8 条 ★ AJP1 断开 hub 离线而语音连接仍在",
+          offline and voice.ping(), f"offline={offline}")
+    voice.close()
+
+    # ---- OTA ajp1_mqtt 段下发 ----
+    def ota(mac: str) -> dict:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{HTTP_PORT}/api/voice/ota", data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json", "Device-Id": mac,
+                     "Client-Id": "smoke-ajp1", "Activation-Version": "1"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    bound = ota(MAC_HUB1)
+    sec = bound.get("ajp1_mqtt") or {}
+    expect_cid = f"GID-elder-ajp1@@@{MAC_HUB1}@@@{MAC_HUB1}"
+    key = hashlib.sha256(
+        b"elder-mqtt-signature-v1|" + JWT_SECRET.encode()).digest()
+    expect_pw = base64.b64encode(hmac.new(
+        key, (expect_cid + "|" + sec.get("username", "")).encode(),
+        hashlib.sha256).digest()).decode()
+    check("第 9 条 ★ OTA 下发 ajp1_mqtt 段（client_id/口令与 broker 同源）",
+          sec.get("client_id") == expect_cid
+          and sec.get("password") == expect_pw
+          and sec.get("endpoint", "").endswith(f":{MQTT_PORT}"),
+          f"sec={ {k: sec.get(k) for k in ('endpoint', 'client_id')} }")
+    # 只开 AJP1：monkeypatch 进程内 config（服务与本脚本同进程），
+    # OTA 必须有 ajp1_mqtt（:1883）而没有 mqtt——存量不切语音通道。
+    from app import config as app_config
+    saved_port = app_config.MQTT_PORT
+    try:
+        app_config.MQTT_PORT = 0
+        ajp1_only = ota(MAC_HUB1)
+    finally:
+        app_config.MQTT_PORT = saved_port
+    check("第 9 条 ★ 只开 AJP1 时 OTA 有 ajp1_mqtt(:1883) 无 mqtt 段",
+          "mqtt" not in ajp1_only
+          and (ajp1_only.get("ajp1_mqtt") or {}).get(
+              "endpoint", "").endswith(":1883"),
+          f"keys={sorted(ajp1_only)} "
+          f"endpoint={(ajp1_only.get('ajp1_mqtt') or {}).get('endpoint')}")
+    unbound = ota("aabbccddee99")    # 未绑定 MAC（不存在的设备）
+    check("第 9 条 未绑定设备 OTA 不带 ajp1_mqtt 段",
+          "ajp1_mqtt" not in unbound, f"keys={sorted(unbound)}")
+
+    # ---- 角色门控：通道没开不许连（存量 NVS 旧凭据带不进没开的通道）----
+    try:
+        app_config.MQTT_PORT = 0     # 模拟只开 AJP1 的 broker
+        v2 = FakeHub(MAC_HUB1, role="voice")
+        vcode2 = v2.connect()
+        v2.close()
+        a2 = FakeHub(MAC_HUB1, role="ajp1")
+        acode2 = a2.connect()
+        a2.close()
+    finally:
+        app_config.MQTT_PORT = saved_port
+    check("第 8 条 只开 AJP1 时语音角色拒连(0x05)、AJP1 角色正常",
+          vcode2 == 0x05 and acode2 == 0, f"voice={vcode2:#x} ajp1={acode2:#x}")
+    from app import voice as voice_mod
+    transports = voice_mod._transports
+    saved_handler = transports.ajp1_handler
+    try:
+        transports.ajp1_handler = None   # 模拟 AJP1 未启用
+        a3 = FakeHub(MAC_HUB1, role="ajp1")
+        acode3 = a3.connect()
+        a3.close()
+    finally:
+        transports.ajp1_handler = saved_handler
+    check("第 8 条 AJP1 未启用时 AJP1 角色拒连(0x05)",
+          acode3 == 0x05, f"ajp1={acode3:#x}")
 
 
 def run_mutations() -> bool:

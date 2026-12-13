@@ -828,10 +828,12 @@ MQTT_UDP_HOST = os.getenv("ELDER_MQTT_UDP_HOST", "").strip()
 # 适老化设备统一后端：音箱网关经同一进程内 broker 上送 AJP1 设备事件
 # （elder/{home_id}/... 主题，见 docs/设计-AJP1-MQTT事件层.md）。**默认关闭**。
 # 与语音 MQTT 的关系（刻意解耦，防误开）：
-#   * 本开关只决定 broker 是否处理 elder/ 主题、是否因 AJP1 而启动；
+#   * 本开关决定 broker 是否处理 elder/ 主题、是否因 AJP1 而启动，
+#     以及 OTA 是否下发独立的 ajp1_mqtt 段（AJP1 连接凭据，③c）；
 #   * OTA 响应下发 mqtt 段（固件切 MQTT 语音通道）仍只看 ELDER_MQTT_PORT>0，
-#     开 AJP1 不会让存量设备集体切语音通道；
-#   * ELDER_MQTT_PORT=0 且本开关开时，broker 用默认口 1883 只服务 AJP1。
+#     ajp1_mqtt 段名独立、存量固件忽略，开 AJP1 不会让存量设备切语音通道；
+#   * ELDER_MQTT_PORT=0 且本开关开时，broker 用默认口 1883 只服务 AJP1，
+#     语音角色 CONNECT 被拒（0x05）；反之 AJP1 角色在未开时被拒。
 AJP1_MQTT = os.getenv("ELDER_AJP1_MQTT", "0").strip() in ("1", "true", "yes")
 
 # ---------------------------------------------------------------- 声纹识别（F3）

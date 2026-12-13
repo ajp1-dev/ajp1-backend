@@ -1,6 +1,7 @@
 # 设计：AJP1 MQTT 事件层与统一设备后端（第②期）
 
 > 状态：已实施（2026-12-13，作者批准五条推荐）。实现：server/app/ajp1/（registry/service/handler）+ routers/ajp1.py + broker 扩展；冒烟 tools/smoke_ajp1_mqtt.py（15 断言 + 2 变异）。与设计的一处偏差：ACL 违规 publish 做 ack 丢弃 + 计数告警，未断开连接（数据不落库，防线等价；断开留待限速策略一起做）。
+> ③c 后端侧定版（2026-12-13，未提交）：AJP1 改**独立连接**——client_id `GID-elder-ajp1@@@{mac}@@@{mac}`（口令 HMAC 绑 client_id，与语音凭据不同），broker 按角色隔离路由（elder/ 只投 AJP1 连接、语音主题只投语音连接、hub 在线只认 AJP1 连接、同角色重连接管、通道未开角色拒连 0x05）；凭据经 OTA 独立段 `ajp1_mqtt` 下发（只看 `ELDER_AJP1_MQTT`、只给已绑定设备，存量固件忽略该段不切语音通道；`mqtt` 段仍只看 `ELDER_MQTT_PORT>0`）。LWT/retained 不实现，离线以连接断开判定；hub/status 显式 `online:false` 置离线。命令下行 payload 以实现为准：`{v, command_id, command, name, data, expires_at}`（§3.3 示例的 correlation 字段未实现，correlation 由网关本地映射、回执事件 27 的 data 带回）。hub/devices 快照字段以实现为准：`device_type`/`room` 为整数枚举、`capabilities` 为对象（§3.4 示例的 type/room 字符串与 cap 未实现，写了会被忽略）。
 > 依据：主协议 v0.3.24 第 11 节（网关层 MQTT）、线级规范 v0.4（冻结版）第 8 节事件/命令注册表。
 > 范围：只做后端。音箱固件的 AJP1 网关角色是第③期；本期用模拟网关（测试客户端）验证后端。
 

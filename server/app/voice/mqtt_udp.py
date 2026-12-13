@@ -51,15 +51,40 @@ VoiceSession **一行不改**（除 hello 的一个可选改写钩子）就跑�
        nonce[12:16]= sequence（大端，从 1 起逐包 +1）
        下行包首字节必须是 0x01（固件 OnMessage 硬校验）
 
+双连接（③c：语音 MQTT + AJP1 独立连接同设备并存）
+--------------------------------------------------
+同一台音箱可以同时保持**两条** MQTT 连接，靠 client_id 前缀分角色：
+
+* 语音连接 ``GID-elder@@@{mac}@@@{mac}``（OTA ``mqtt`` 段签发）：建
+  VoiceSession、自动订阅 ``devices/p2p/{mac}``、只收语音下行；
+* AJP1 连接 ``GID-elder-ajp1@@@{mac}@@@{mac}``（OTA ``ajp1_mqtt`` 段
+  签发，见 :func:`ajp1_mqtt_section`）：不建语音会话、只收 ``elder/``
+  下行、hub 在线状态只认这条连接。
+
+口令 HMAC 绑 client_id 全串，两条连接的 password 不同、不能互用，
+固件也不能从语音凭据推出 AJP1 凭据——必须由 OTA 分别签发。同角色
+同 MAC 重连顶掉旧连接（语音走会话退位、AJP1 走连接接管），异角色
+互不影响：AJP1 断开只置 hub 离线，语音会话照常，反之亦然。角色
+门控：语音角色在 ``ELDER_MQTT_PORT=0``（broker 只服务 AJP1）时拒连，
+AJP1 角色在 ``ELDER_AJP1_MQTT`` 未开时拒连——存量 NVS 里的旧凭据
+不能把设备带进没开的通道。
+
 ⚠️ Phase 1 已知缺口（**不假装支持**）
 ------------------------------------
 1. **明文 MQTT**：1883 上凭据可被网络攻击者截获并重放（口令是确定性的，
    截获即获得该设备的完整 impersonation 能力）。TLS（8883）需要一张服务端
    IP 的短期证书（固件 cert bundle 只认公开 CA），列为后续增量。
    ⇒ **开启前必须确认 1883/UDP 只暴露在可信网络**，见 config.MQTT_PORT 注释。
-2. **MQTT 主题是精确匹配**，不支持 ``+`` / ``#`` 通配符；QoS 只实现 0
-   （设备 publish/subscribe 都是 QoS 0，见 ``net/mqtt.h`` 的默认参数）。
+2. **MQTT 主题是精确匹配 + 单层 ``+``**，不支持 ``#`` 通配符；下行 QoS
+   恒 0（SUBACK granted 恒 0），上行 QoS 1 回 PUBACK、QoS 2 不实现
+   （不回 PUBREC，固件不要用）。
 3. **不校验上行包的序列号连续性**（固件下行侧才会因断号告警，我们只解密）。
+4. **遗嘱（LWT）与 retained 不实现**：CONNECT 里的 will 字段被解析后
+   丢弃、异常断开不代发 will；publish 的 retain 位被忽略、无 retained
+   存储、订阅时不补发。hub 在线/离线以 broker 连接状态为准（连接
+   建立/断开/keepalive 超时），固件不要设 will、不要用 retain。
+   clean-session 标志同样忽略：恒按 clean 处理，订阅不跨连接保留，
+   重连后必须重新订阅。
 """
 from __future__ import annotations
 
@@ -134,10 +159,49 @@ def signature_key() -> bytes:
                           JWT_SECRET.encode("utf-8")).digest()
 
 
+#: 连接角色。语音连接承载 VoiceSession；AJP1 连接只承载 elder/ 事件面。
+#: 角色由 client_id 前缀决定（见 :func:`role_from_client_id`），不由
+#: publish/subscribe 的主题反推——主题可以伪造，client_id 过了 HMAC。
+ROLE_VOICE = "voice"
+ROLE_AJP1 = "ajp1"
+
+
 def mqtt_client_id(mac: str) -> str:
     """``GID-elder@@@{mac}@@@{mac}``，mac 用归一化形式（小写无冒号）。"""
     m = norm_mac(mac)
     return f"GID-{MQTT_MODEL_TAG}@@@{m}@@@{m}"
+
+
+def mqtt_ajp1_client_id(mac: str) -> str:
+    """``GID-elder-ajp1@@@{mac}@@@{mac}``：AJP1 独立连接的 client_id。
+
+    与语音 client_id 只差前缀段，MAC 仍在中间段（:func:`mac_from_client_id`
+    不变）。口令 HMAC 绑 client_id 全串 ⇒ AJP1 password 与语音 password
+    不同，固件必须从 OTA ``ajp1_mqtt`` 段单独拿，不能复用 ``mqtt`` 段。
+    """
+    m = norm_mac(mac)
+    return f"GID-{MQTT_MODEL_TAG}-ajp1@@@{m}@@@{m}"
+
+
+def role_from_client_id(client_id: str) -> str:
+    """client_id → 连接角色。非 AJP1 前缀一律按语音（存量行为不变）。
+
+    能走到这里的 client_id 已过 HMAC 口令校验，即只能是后端签发过的
+    形态；未知前缀不可能是固件自己编的，按语音处理与双连接改造前一致。
+    """
+    parts = client_id.split("@@@")
+    if len(parts) == 3 and parts[0] == f"GID-{MQTT_MODEL_TAG}-ajp1":
+        return ROLE_AJP1
+    return ROLE_VOICE
+
+
+def broker_port() -> int:
+    """broker 实际监听口：语音显式配置优先，只开 AJP1 时默认 1883。
+
+    OTA ``ajp1_mqtt`` 段的 endpoint 与 :meth:`MqttUdpServer.start` 必须
+    用同一个口径，两处各写一份迟早漂移成「下发 1883、监听别处」。
+    """
+    return config.MQTT_PORT or (1883 if config.AJP1_MQTT else 0)
 
 
 def mqtt_username() -> str:
@@ -200,6 +264,30 @@ def mqtt_section(mac: str, host: str) -> dict[str, Any]:
         "keepalive": int(config.MQTT_KEEPALIVE),
         "publish_topic": DEVICE_PUBLISH_TOPIC,
         "subscribe_topic": subscribe_topic(mac),
+    }
+
+
+def ajp1_mqtt_section(mac: str, host: str) -> dict[str, Any]:
+    """OTA 响应的 ``ajp1_mqtt`` 段：AJP1 独立连接的 broker 地址与凭据。
+
+    **刻意与 ``mqtt`` 段分开**（③c 凭据下发）：固件 ``ota.cc`` 只认
+    ``mqtt`` 段并据此切语音通道，独立段名让存量固件完全忽略它——开
+    AJP1 下发本段不会让任何存量设备切语音通道（当前固件语音固定
+    WebSocket，更不会）。新固件把本段存进 NVS ``ajp1_mqtt`` 命名空间，
+    AJP1 桥只从那里取凭据，与语音 ``mqtt`` 命名空间互不覆盖。
+
+    endpoint 端口走 :func:`broker_port`：语音 MQTT 开时与 ``mqtt`` 段
+    同口，只开 AJP1 时是默认 1883。无 publish/subscribe 主题字段——
+    AJP1 主题由 home_id 现场拼（elder/{home_id}/...），下发了也是错的。
+    """
+    cid = mqtt_ajp1_client_id(mac)
+    user = mqtt_username()
+    return {
+        "endpoint": f"{host}:{broker_port()}",
+        "client_id": cid,
+        "username": user,
+        "password": mqtt_password(cid, user),
+        "keepalive": int(config.MQTT_KEEPALIVE),
     }
 
 
@@ -355,7 +443,9 @@ def parse_connect(body: bytes) -> dict[str, Any] | None:
             return raw
 
         client_id = read_field().decode("utf-8", "replace")
-        if flags & _FLAG_WILL:               # will flag：丢弃 topic/message
+        if flags & _FLAG_WILL:
+            # 遗嘱不实现（见模块 docstring 缺口 4）：字段照读照丢，
+            # 异常断开不代发。hub 离线以连接断开判定，不靠 will。
             read_field()
             read_field()
         username = read_field().decode("utf-8", "replace") if flags & _FLAG_USERNAME else ""
@@ -554,6 +644,15 @@ class _MqttConn:
         self.session: _MqttSession | None = None
         self.subs: set[str] = set()
         self.closed = False
+        # 鉴权通过后填充。mac/dev 是连接身份的单一来源：AJP1 连接没有
+        # session，elder/ 路由与 hub 在线判定都读这里，不再借 session。
+        self.mac: str = ""
+        self.dev: _DevInfo | None = None
+        self.role: str = ROLE_VOICE
+        self.client_id: str = ""
+        # CONNACK 成功后才算在册连接：被拒的 CONNECT 拆解时不能触发
+        # hub_offline 之类副作用（它从没上线过）。
+        self.accepted: bool = False
 
     # ---------------------------------------------------------------- 主循环
     async def run(self) -> None:
@@ -578,20 +677,52 @@ class _MqttConn:
                 self.writer.write(connack(False, code))
                 await self.writer.drain()
                 return
-            self.session = await self.server.open_session(self, info, dev)
-            if self.session is None:
-                self.writer.write(connack(False, 0x05))   # not authorized
+            # 身份先落到连接上再做接管/建会话：旧 AJP1 连接的 forget()
+            # 靠「已有同 mac AJP1 连接在册」判断不置离线（防在线抖动）。
+            self.client_id = info["client_id"]
+            self.role = role_from_client_id(info["client_id"])
+            self.mac = mac_from_client_id(info["client_id"])
+            self.dev = dev
+            # 角色门控：通道没开就不许连。存量 NVS 里可能留着旧凭据，
+            # 拒连（0x05）比建一个没有 UDP 面/没有 handler 的半截会话
+            # 更可诊断，固件侧按退避重连处理。
+            if self.role == ROLE_AJP1 and self.server.ajp1_handler is None:
+                log.info("[mqtt] AJP1 CONNECT 被拒（AJP1 未启用）：%s",
+                         self.mac)
+                self.writer.write(connack(False, 0x05))
                 await self.writer.drain()
                 return
+            if self.role == ROLE_VOICE and config.MQTT_PORT <= 0:
+                log.info("[mqtt] 语音 CONNECT 被拒（语音 MQTT 未启用，"
+                         "broker 只服务 AJP1）：%s", self.mac)
+                self.writer.write(connack(False, 0x05))
+                await self.writer.drain()
+                return
+            # 过了门控即在册（CONNACK 写失败也会走 forget 收尸）；
+            # 必须在接管旧连接之前置位，旧连接的 forget 才看得到替身。
+            self.accepted = True
+            if self.role == ROLE_AJP1:
+                # AJP1 连接不建 VoiceSession：事件面生命周期不被语音
+                # 会话绑架，语音连接的建/拆也不碰它。同 mac 旧 AJP1
+                # 连接先退位（同 client_id 接管，MQTT 标准语义）。
+                await self.server.takeover_ajp1_conn(self)
+            else:
+                self.session = await self.server.open_session(self, info, dev)
+                if self.session is None:
+                    self.writer.write(connack(False, 0x05))  # not authorized
+                    await self.writer.drain()
+                    return
             self.writer.write(connack(False, 0x00))
             await self.writer.drain()
-            log.info("[mqtt] 设备 %s 已连接（client_id=%s）",
-                     self.session.mac, info["client_id"])
+            log.info("[mqtt] 设备 %s 已连接（role=%s client_id=%s）",
+                     self.mac, self.role, info["client_id"])
+            # hub 在线只认 AJP1 连接：语音连接在场不代表网关事件面
+            # 可达，命令投递与离线判定都以 AJP1 连接为准。
             handler = self.server.ajp1_handler
-            if handler is not None:
+            if handler is not None and self.role == ROLE_AJP1:
                 try:
-                    handler.hub_online(self.session.mac, self.session.dev)
-                except Exception:  # noqa: BLE001  AJP1 钩子不拖垮语音连接
+                    handler.hub_online(self.mac, dev)
+                except Exception:  # noqa: BLE001  AJP1 钩子不拖垮连接
                     log.exception("[ajp1] hub_online 异常")
             await self._pump(info["keepalive"])
         except Exception as exc:  # noqa: BLE001  单条连接的任何异常都不许拖垮进程
@@ -689,6 +820,11 @@ class _MqttConn:
                 # 订上命令主题 = 可以补发离线排队命令了。
                 self.server.notify_ajp1_subscribed(self)
                 continue
+            if self.role != ROLE_VOICE:
+                # AJP1 连接不许订语音下行（devices/p2p 等）：双连接
+                # 路由按角色隔离，订了也不投，不如订阅时就明确拒绝。
+                granted.append(0x80)
+                continue
             # 非 AJP1 主题只支持精确匹配：通配符订阅按字面存，永远匹配
             # 不上任何主题（宁可不匹配，也不让 '+' 悄悄变成「订阅全部」）。
             self.subs.add(topic)
@@ -755,9 +891,9 @@ class MqttUdpServer:
 
     # ---------------------------------------------------------------- 生命周期
     async def start(self) -> None:
-        # broker 口：语音 MQTT 显式配置优先；只开 AJP1 时用默认 1883。
+        # broker 口与 OTA ajp1_mqtt 段下发同源（broker_port）。
         # UDP 音频面只服务语音通道，语音未启用时不起（少一个暴露面）。
-        port = config.MQTT_PORT or (1883 if config.AJP1_MQTT else 0)
+        port = broker_port()
         self._tcp = await asyncio.start_server(
             self._handle_conn, config.MQTT_BIND_HOST, port)
         if config.MQTT_PORT > 0:
@@ -945,16 +1081,42 @@ class MqttUdpServer:
             except Exception:  # noqa: BLE001
                 task.cancel()
 
+    async def takeover_ajp1_conn(self, new_conn: _MqttConn) -> None:
+        """同 mac 旧 AJP1 连接退位（同 client_id 重连接管）。
+
+        只顶 AJP1 角色：同设备的语音连接不受影响。旧连接 teardown 时
+        forget() 能看到 new_conn 已在册，不会误置 hub 离线。
+        """
+        for conn in list(self._conns):
+            if (conn is not new_conn and conn.accepted and not conn.closed
+                    and conn.role == ROLE_AJP1 and conn.mac == new_conn.mac):
+                log.info("[mqtt] 设备 %s AJP1 重连，顶掉旧 AJP1 连接",
+                         new_conn.mac)
+                await conn._teardown()
+
     def forget(self, conn: _MqttConn) -> None:
-        """连接断开：关掉它承载的会话（若有）。"""
+        """连接断开收尸。双连接下两条连接各收各的，互不牵连：
+
+        * AJP1 连接：无同 mac 的另一条 AJP1 连接在册时才置 hub 离线
+          （接管场景旧连接先拆、新连接已在册，不抖动）；语音会话不动。
+        * 语音连接：关掉它承载的会话；hub 在线状态不动。
+        """
+        if not conn.accepted:
+            return
+        if conn.role == ROLE_AJP1:
+            replaced = any(
+                other is not conn and other.accepted and not other.closed
+                and other.role == ROLE_AJP1 and other.mac == conn.mac
+                for other in self._conns)
+            if not replaced and self.ajp1_handler is not None:
+                try:
+                    self.ajp1_handler.hub_offline(conn.mac)
+                except Exception:  # noqa: BLE001  AJP1 钩子不拖垮收尸路径
+                    log.exception("[ajp1] hub_offline 异常")
+            return
         sess = conn.session
         if sess is None:
             return
-        if self.ajp1_handler is not None:
-            try:
-                self.ajp1_handler.hub_offline(sess.mac)
-            except Exception:  # noqa: BLE001  AJP1 钩子不拖垮收尸路径
-                log.exception("[ajp1] hub_offline 异常")
         conn.session = None
         mac = sess.mac
         if self._sessions.get(mac) is sess:
@@ -963,32 +1125,37 @@ class MqttUdpServer:
 
     # ---------------------------------------------------------------- 主题路由
     def publish(self, topic: str, payload: bytes) -> None:
-        """服务端 → 设备：给所有订阅了该主题的连接发 PUBLISH。
+        """服务端 → 设备：给订阅了该主题的连接发 PUBLISH（QoS 0）。
 
-        订阅匹配支持单层通配符 ``+``（AJP1 命令下行）；语音下行主题是
-        精确订阅，行为不变。
+        双连接角色隔离：``elder/`` 主题只投 AJP1 连接，其余主题只投
+        语音连接——即使订阅表里混进了跨角色订阅（订阅侧已拒，这里是
+        第二道防线），下行也不会串到另一条连接。订阅匹配支持单层
+        通配符 ``+``（AJP1 命令下行）；语音下行主题是精确订阅。
         """
+        want_role = ROLE_AJP1 if topic.startswith("elder/") else ROLE_VOICE
         packet = publish_packet(topic, payload)
         for conn in list(self._conns):
+            if conn.role != want_role:
+                continue
             if any(topic_match(pat, topic) for pat in conn.subs):
                 conn.send_packet(packet)
 
     def publish_to_mac(self, mac: str, topic: str, payload: bytes) -> bool:
-        """定向下发：只发给指定 MAC 的连接（且它订阅了该主题）。
+        """定向下发：只发给指定 MAC 的 AJP1 连接（且它订阅了该主题）。
 
         AJP1 命令下行专用。为什么不用 publish() 广播匹配：订阅 ACL 是
         第一道防线，定向投递是第二道——即使某台网关订了别人家的命令
-        主题，命令也只会进目标网关自己的连接。返回是否实际发出。
+        主题，命令也只会进目标网关自己的 AJP1 连接；同 mac 的语音
+        连接永远不是投递目标。返回是否实际发出。
         """
         packet = publish_packet(topic, payload)
         for conn in list(self._conns):
-            sess = conn.session
-            if sess is None or sess.mac != norm_mac(mac):
+            if (conn.role != ROLE_AJP1 or not conn.accepted or conn.closed
+                    or conn.mac != norm_mac(mac)):
                 continue
             if any(topic_match(pat, topic) for pat in conn.subs):
                 conn.send_packet(packet)
                 return True
-            return False
         return False
 
     # ---------------------------------------------------------------- AJP1
@@ -996,18 +1163,19 @@ class MqttUdpServer:
                                  payload: bytes) -> bool:
         """elder/ 主题 publish → AJP1 handler。返回是否回 PUBACK。
 
-        无 handler（AJP1 未启用）或无会话：丢弃并 ack——毒丸消息重试
-        多少次都不会成功，不 ack 只会让网关队列堵死。
+        无 handler（AJP1 未启用）或非 AJP1 角色连接：丢弃并 ack——
+        毒丸消息重试多少次都不会成功，不 ack 只会让网关队列堵死。
+        elder/ 上行只认 AJP1 连接，语音连接发 elder/ 不落库。
         """
         handler = self.ajp1_handler
-        sess = conn.session
-        if handler is None or sess is None:
-            log.warning("[ajp1] 丢弃 elder/ publish（AJP1 未启用或无会话）"
-                        " topic=%s %dB", topic, len(payload))
+        if handler is None or conn.role != ROLE_AJP1 or conn.dev is None:
+            log.warning("[ajp1] 丢弃 elder/ publish（AJP1 未启用或非 "
+                        "AJP1 连接 role=%s）topic=%s %dB",
+                        conn.role, topic, len(payload))
             return True
         try:
             return bool(await handler.handle_publish(
-                sess.mac, sess.dev, topic, payload))
+                conn.mac, conn.dev, topic, payload))
         except Exception:  # noqa: BLE001  handler 异常 = 暂时失败，不 ack
             log.exception("[ajp1] handle_publish 异常 topic=%s", topic)
             return False
@@ -1015,25 +1183,23 @@ class MqttUdpServer:
     async def authorize_ajp1_subscribe(self, conn: _MqttConn,
                                        topic: str) -> bool:
         handler = self.ajp1_handler
-        sess = conn.session
-        if handler is None or sess is None:
+        if handler is None or conn.role != ROLE_AJP1 or conn.dev is None:
             return False
         try:
             return bool(await handler.authorize_subscribe(
-                sess.mac, sess.dev, topic))
+                conn.mac, conn.dev, topic))
         except Exception:  # noqa: BLE001  ACL 判定异常按拒绝处理（fail-closed）
             log.exception("[ajp1] authorize_subscribe 异常 topic=%s", topic)
             return False
 
     def notify_ajp1_subscribed(self, conn: _MqttConn) -> None:
         handler = self.ajp1_handler
-        sess = conn.session
-        if handler is None or sess is None:
+        if handler is None or conn.role != ROLE_AJP1 or conn.dev is None:
             return
         try:
-            handler.hub_subscribed(sess.mac, sess.dev)
+            handler.hub_subscribed(conn.mac, conn.dev)
         except Exception:  # noqa: BLE001  补发失败不拖垮连接
-            log.exception("[ajp1] hub_subscribed 异常 mac=%s", sess.mac)
+            log.exception("[ajp1] hub_subscribed 异常 mac=%s", conn.mac)
 
     def route_publish(self, conn: _MqttConn, topic: str, payload: bytes) -> None:
         """设备 → 服务端。
@@ -1041,13 +1207,19 @@ class MqttUdpServer:
         设备只往 ``device-server`` publish 协议 JSON，且从不订阅 ⇒ 每条
         设备 publish 都送进它自己那个会话。主题仍然参与匹配（别的客户端
         订阅了 device-server 也能收到），但**不会**因此多送一份进会话。
+        AJP1 连接的非 elder/ publish 直接丢弃：事件面不许往语音会话里
+        塞消息（双连接隔离的另一半）。
         """
+        if conn.role != ROLE_VOICE:
+            log.warning("[mqtt %s] 丢弃 AJP1 连接的非 elder/ publish "
+                        "topic=%s %dB", conn.mac, topic, len(payload))
+            return
         if not topic.startswith("elder/"):
             # elder/ 主题永不连接间转发：一家的事件不能漏到另一家的网关，
             # 即使订阅 ACL 有 bug 也不能（纵深防御）。正常路径下 elder/
             # publish 已在 _on_publish 分流到 AJP1 handler，不会走到这里。
             for other in list(self._conns):
-                if other is conn:
+                if other is conn or other.role != ROLE_VOICE:
                     continue
                 if topic in other.subs:
                     other.send_packet(publish_packet(topic, payload))
