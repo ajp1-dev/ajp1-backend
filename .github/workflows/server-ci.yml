@@ -177,12 +177,8 @@ jobs:
         run: python tools/doc_new_columns.py --check
 
       # 提醒提示音乐是**固化进固件的资源**（assets/common/reminder_chime.ogg，
-      # 由 tools/make_reminder_chime.py 生成）。它被删/换坏/忘接进 OnPlayTone 时，
-      # 运行时**零报错**：提醒照样到点、屏照样变、回执照样回，只是没有声音。
-      # 这条静态门禁同时守住「先响音乐、再念内容」这个顺序（顺序反了照样能编译）。
-      # 纯文件解析 + 源码切片，不起服务；A8 的逐包解码在 runner（有 libopus0）真跑。
-      - name: 提醒音乐资源门禁（OGG 结构 / 时长 / 固件接入顺序）
-        run: python tools/run_smoke.py logs/smoke_smoke_reminder_chime.log python tools/smoke_reminder_chime.py
+      # 提醒音乐资源门禁已随 firmware/ 迁入 voice-avatar-box 仓
+      # （tools/smoke_reminder_chime.py，firmware-build.yml 执行）。
 
       # 「一次性提醒缺日期」的三面校验（回填 / 入参 422 / 出参不被拦）。
       # 为什么必须门禁住：``schedule_kind=0`` + 空 ``once_date`` 在服务端算不出
@@ -448,12 +444,8 @@ jobs:
       # 安卓返回键桥一致性（静态扫描，不起服务、不占端口）。
       # 守的是 2026-10-30 事故：手机 APP 是自写的 Android WebView 薄壳 + H5，
       # 壳的 onBackPressed 只做 `canGoBack() ? goBack() : 退出`，而 tabBar 页
-      # history 恒为空 ⇒ 弹层开着按返回键直接退出应用，H5 连 popstate 都收不到。
-      # 修法是壳 evaluateJavascript 主动询问 window.__elderHandleBack，
-      # **两侧靠字符串协议握手** —— 改名只改一边就静默退回原症状，构建全绿。
-      # 放在 server-ci 是因为它是纯静态源文件扫描，不需要 Android SDK。
-      - name: 安卓返回键桥一致性冒烟（壳 ↔ 页面握手 / 漏接线）
-        run: python tools/run_smoke.py logs/smoke_smoke_app_back_bridge.log python tools/smoke_app_back_bridge.py
+      # 安卓返回键桥冒烟已随 app/+android/ 迁入 voice-avatar-box 仓
+      # （tools/smoke_app_back_bridge.py，firmware-build.yml 执行）。
       # 语音链路冒烟（WS 协议逐字段对固件 + Opus 编解码 + OTA 签发口径）。
       # 挂在 SQLite job：它直连 sqlite 造激活码/设备，且进程内起 uvicorn。
       #

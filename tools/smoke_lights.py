@@ -51,6 +51,13 @@ from app.avatar_style import (  # noqa: E402
     RANDOM_EFFECTS, RANDOM_RGB, normalize_lights,
 )
 
+# 仓库拆分（2026-12-13）后 firmware/ 与 app/ 在 voice-avatar-box 仓库。
+# B/E/I 组（固件对齐）与 G 组 APP 半边在无对应目录时显式跳过并计数；
+# 固件半边由机器人仓 tools/smoke_lights_fw.py 以钉死契约值守。
+FW_AVAILABLE = (ROOT / "firmware").is_dir()
+APP_AVAILABLE = (ROOT / "app").is_dir()
+SKIPPED: list[str] = []
+
 PASS = 0
 FAIL = 0
 FAILED: list[str] = []
@@ -151,6 +158,10 @@ def group_a() -> None:
 
 # ============================================================ B 两端对齐
 def group_b() -> None:
+    if not FW_AVAILABLE:
+        SKIPPED.append("group_b（固件对齐，见 voice-avatar-box 仓 smoke_lights_fw.py）")
+        print("\n[group_b] 跳过：firmware/ 不在本仓")
+        return
     print("\n[B] 服务端效果 ⊆ 固件认识的字符串（sync.c）")
     src = (ROOT / "firmware/components/elder/src/sync.c").read_text(
         encoding="utf-8", errors="replace")
@@ -218,6 +229,10 @@ def group_d() -> None:
 
 # ============================================================ E 固件流水
 def group_e() -> None:
+    if not FW_AVAILABLE:
+        SKIPPED.append("group_e（固件对齐，见 voice-avatar-box 仓 smoke_lights_fw.py）")
+        print("\n[group_e] 跳过：firmware/ 不在本仓")
+        return
     print("\n[E] 固件「流水」支持固定色与随机色（rgb.c）")
     src = (ROOT / "firmware/components/elder/src/rgb.c").read_text(
         encoding="utf-8", errors="replace")
@@ -277,12 +292,16 @@ def group_g() -> None:
               'v-for="e in lightEffects"' in text, "")
     # APP（uni-app）只有只读摘要，但 effect → 中文的兜底表必须跟着加 flow，
     # 否则装 APP 的人看到的是英文 "flow"。
-    app = (ROOT / "app/src/pages/elder/avatar.vue").read_text(
-        encoding="utf-8", errors="replace")
-    check("★ APP 形象页的兜底表含 flow（否则显示英文 flow）",
-          re.search(r"flow:\s*'流水'", app) is not None, "")
-    check("APP 形象页把 #000000 显示成「随机」而不是黑色",
-          "随机" in app and "000000" in app, "")
+    if APP_AVAILABLE:
+        app = (ROOT / "app/src/pages/elder/avatar.vue").read_text(
+            encoding="utf-8", errors="replace")
+        check("★ APP 形象页的兜底表含 flow（否则显示英文 flow）",
+              re.search(r"flow:\s*'流水'", app) is not None, "")
+        check("APP 形象页把 #000000 显示成「随机」而不是黑色",
+              "随机" in app and "000000" in app, "")
+    else:
+        SKIPPED.append("group_g APP 半边（见 voice-avatar-box 仓）")
+        print("  [G] APP 半边跳过：app/ 不在本仓")
 
 
 # ============================================================ 色板
@@ -375,6 +394,10 @@ def parse_firmware_default() -> dict[str, dict]:
 
 
 def group_i() -> None:
+    if not FW_AVAILABLE:
+        SKIPPED.append("group_i（固件对齐，见 voice-avatar-box 仓 smoke_lights_fw.py）")
+        print("\n[group_i] 跳过：firmware/ 不在本仓")
+        return
     print("\n[I] 兜底灯效两端一致（固件 k_default_cfg vs 服务端 DEFAULT_LIGHTS）")
     fw = parse_firmware_default()
     check("解析出固件 7 个状态的默认灯效", len(fw) == 7, str(sorted(fw)))
@@ -412,6 +435,8 @@ def main() -> int:
     group_h()
     group_i()
     print("\n" + "=" * 64)
+    if SKIPPED:
+        print(f"跳过 {len(SKIPPED)} 组：{SKIPPED}")
     print(f"共 {PASS + FAIL} 条：通过 {PASS}，失败 {FAIL}")
     if FAILED:
         print("失败项：")
