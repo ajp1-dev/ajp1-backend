@@ -800,10 +800,11 @@ VOICE_ASR_LANGUAGE = os.getenv("ELDER_VOICE_ASR_LANGUAGE", "zh")
 # 小智原版协议栈的第二条通道：MQTT（JSON 控制面）+ UDP（AES-128-CTR 加密的
 # Opus 音频面）。**默认关闭**（0 = 不起 broker、OTA 不下发 mqtt 段，设备继续
 # 走 WebSocket）。打开 = 运维显式选择，因为：
-#   1. Phase 1 只做**明文 MQTT**（1883）。凭据（HMAC 签名口令）在明文信道里
-#      传输，网络攻击者可截获后冒充该设备 —— 设备 impersonation 的完整后果是
-#      「听到老人说话、以助手身份说话」。TLS（8883，固件用 cert bundle 校验证书）
-#      需要一张该 IP 的短期证书，是已声明的已知缺口，见 docs/DEPLOY.md §MQTT。
+#   1. 语音通道 Phase 1 只做**明文 MQTT**（1883）。凭据（HMAC 签名口令）在明文
+#      信道里传输，网络攻击者可截获后冒充该设备 —— 设备 impersonation 的完整
+#      后果是「听到老人说话、以助手身份说话」。语音 TLS 仍是已声明的已知缺口
+#      （见 docs/DEPLOY.md §MQTT）；**AJP1 角色已强制 TLS**（见下方
+#      ELDER_MQTT_TLS_* 一节），不受此缺口影响。
 #   2. 一旦 OTA 响应里出现 mqtt 段，**固件优先选 MQTT**（application.cc:478
 #      `if (ota.HasMqttConfig())`），全部已绑定设备会一起切过去。
 # 因此：开启前必须确认 1883/UDP 口只暴露在可信网络，或先有把握不会误开。
@@ -835,6 +836,46 @@ MQTT_UDP_HOST = os.getenv("ELDER_MQTT_UDP_HOST", "").strip()
 #   * ELDER_MQTT_PORT=0 且本开关开时，broker 用默认口 1883 只服务 AJP1，
 #     语音角色 CONNECT 被拒（0x05）；反之 AJP1 角色在未开时被拒。
 AJP1_MQTT = os.getenv("ELDER_AJP1_MQTT", "0").strip() in ("1", "true", "yes")
+
+# ---------------------------------------------------------------- MQTT TLS（AJP1 强制）
+# AJP1 连接承载家庭事件与命令下行（跌倒/服药/开灯），凭据与数据
+# 都不许走明文：**AJP1 角色默认只接受 TLS 连接**，明文口收到
+# AJP1 角色 CONNECT 一律拒连（CONNACK 0x05）。语音角色行为不变
+# （明文/TLS 都接受，存量语音设备不受影响——语音通道的明文风险
+# 是 F1 已声明的已知缺口，不在本批范围）。
+#
+# 四个变量分工：
+#   ELDER_MQTT_TLS_PORT      TLS 监听口，0 = 不起 TLS 监听（默认）。
+#                            不必是 8883：固件按 OTA 段的显式 tls
+#                            标志决定是否 TLS，不由端口推断。
+#   ELDER_MQTT_TLS_CERT_FILE 服务端证书 PEM 路径（完整链）。
+#   ELDER_MQTT_TLS_KEY_FILE  服务端私钥 PEM 路径。
+#   ELDER_MQTT_TLS_HOST      OTA ajp1_mqtt 段下发给固件的主机名，
+#                            必须是证书 SAN 覆盖的名字。留空则用
+#                            OTA 请求推导的主机（仅当那正是证书名
+#                            时才对；IP 直连部署必须显式配域名，
+#                            固件 cert bundle 校验证书链+主机名，
+#                            IP 不在 SAN 里必然校验失败）。
+# 三者（口+证书+私钥）齐备才算「TLS 已配置」：broker 起 TLS 监听、
+# OTA 段下发 tls=true + TLS 主机/端口。只配一部分 = 配置不完整，
+# 按未配置处理（与 FIRMWARE_VERSION/URL「两个都非空」同口径），
+# 但 broker 启动时会 WARNING 挑明缺哪件，不静默。
+# 证书文件读不了/私钥不匹配 = 启动失败（显式配了却起不来，静默
+# 降级成「无 TLS」会让 AJP1 全体离线且无信号，与 tunnel 模式
+# 缺地址启动失败同一哲学）。
+MQTT_TLS_PORT = _int_env("ELDER_MQTT_TLS_PORT", 0)
+MQTT_TLS_CERT_FILE = os.getenv("ELDER_MQTT_TLS_CERT_FILE", "").strip()
+MQTT_TLS_KEY_FILE = os.getenv("ELDER_MQTT_TLS_KEY_FILE", "").strip()
+MQTT_TLS_HOST = os.getenv("ELDER_MQTT_TLS_HOST", "").strip()
+# AJP1 明文放行（**仅开发/冒烟**）：=1 时明文口接受 AJP1 角色、
+# 且 TLS 未配置时 OTA 段下发 tls=false + 明文口。默认关。
+# ⚠️ 生产绝不能开：明文信道里 HMAC 口令可被截获重放（口令确定性
+# 派生、无过期），截获者可冒充网关上送伪造跌倒/服药事件、接收
+# 家属命令。它的存在只是让本地开发与冒烟不必先备证书。
+AJP1_MQTT_ALLOW_PLAINTEXT = (
+    os.getenv("ELDER_AJP1_MQTT_ALLOW_PLAINTEXT", "0").strip()
+    in ("1", "true", "yes")
+)
 
 # ---------------------------------------------------------------- 声纹识别（F3）
 # 外部声纹服务的地址，形如 ``http://192.168.1.100:8005/voiceprint/health?key=XXXX``

@@ -312,15 +312,25 @@ def _ajp1_mqtt_section(mac: str, request: Request) -> dict[str, Any] | None:
     下发本段**不会**让存量设备切语音通道；``mqtt`` 段仍只看
     ``ELDER_MQTT_PORT>0``。只给已绑定设备（调用方保证），理由同
     :func:`_mqtt_section`：AJP1 连接能写家庭事件，无主凭据不发。
+
+    AJP1 强制 TLS（第二批）：段带显式 ``tls`` 标志；TLS 未配置且
+    未放行明文时 :func:`ajp1_mqtt_section` 返回 None —— 不下发段，
+    AJP1 桥保持离线，绝不下发会让固件误以为可明文连的段。
     """
     if not config.AJP1_MQTT:
         return None
     host = _mqtt_endpoint_host(request)
-    if not host:
+    if not host and not config.MQTT_TLS_HOST:
         log.warning("AJP1 已启用但推导不出设备可达的 broker 主机，"
                     "本设备不下发 ajp1_mqtt 段（AJP1 桥保持离线）")
         return None
-    return ajp1_mqtt_section(mac, host)
+    section = ajp1_mqtt_section(mac, host)
+    if section is None:
+        log.warning("AJP1 已启用但 TLS 未配置（ELDER_MQTT_TLS_PORT + "
+                    "证书/私钥）且未放行明文，本设备不下发 ajp1_mqtt "
+                    "段（AJP1 桥保持离线；开发环境可设 "
+                    "ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=1）")
+    return section
 
 
 def _firmware_section() -> dict[str, Any] | None:
@@ -548,8 +558,8 @@ async def ota_check(
             ajp1_mqtt = _ajp1_mqtt_section(mac, request)
             if ajp1_mqtt is not None:
                 payload["ajp1_mqtt"] = ajp1_mqtt
-                log.info("OTA：设备 %s 追加下发 ajp1_mqtt 段（%s）",
-                         mac, ajp1_mqtt["endpoint"])
+                log.info("OTA：设备 %s 追加下发 ajp1_mqtt 段（%s tls=%s）",
+                         mac, ajp1_mqtt["endpoint"], ajp1_mqtt["tls"])
             log.info("OTA：设备 %s 已绑定（owner=%s），下发 WS 通道、不发激活码",
                      mac, dev.owner_id)
             return JSONResponse(content=payload)

@@ -560,12 +560,12 @@ ports:
   - "${ELDER_MQTT_UDP_PORT:-8884}:8884/udp"
 ```
 
-#### 1.13.3 ⚠️ Phase 1 只有明文 MQTT（已知缺口，不假装支持）
+#### 1.13.3 ⚠️ 语音通道 Phase 1 只有明文 MQTT（已知缺口，不假装支持）
 
-固件的端口语义是**写死的**：连 8883 才走 TLS + cert bundle，连其它端口一律
-明文 TCP（`firmware/xiaozhi/main/net/esp/esp_mqtt.cc:27`）。TLS 需要一张
-**服务端 IP 的短期证书**（固件 cert bundle 只认公开 CA，自签证书它不认），
-那是后续增量，当前**没有实现**。
+语音固件的端口语义是**写死的**：连 8883 才走 TLS + cert bundle，连其它端口一律
+明文 TCP（`firmware/xiaozhi/main/net/esp/esp_mqtt.cc:27`）。语音 TLS 需要证书
+与存量固件配合，那是后续增量，当前**没有实现**。AJP1 连接已强制 TLS，
+见 §1.13.6，不受本缺口影响。
 
 明文意味着：网络攻击者截获 `mqtt` 段的 HMAC 口令后可以重放，而口令是确定性
 的（截获即长期有效）⇒ 完整后果是「听到老人说话、以助手身份说话」。
@@ -600,7 +600,40 @@ curl -s -X POST http://127.0.0.1:8064/api/voice/ota \
 变异自检）。它覆盖 broker 协议、AES 字节布局与固件逐字段对齐、端到端一轮，
 **不覆盖**真机（TLS、NAT、真实 AEC 下的误触发都要真机验）。
 
-#### 1.13.6 与 WebSocket 通道的分工
+#### 1.13.6 AJP1 连接强制 TLS（`ELDER_AJP1_MQTT=1` 时）
+
+AJP1 独立连接（家庭事件/命令下行）**默认只接受 TLS**：明文口收到 AJP1
+角色 CONNECT 一律拒连（0x05），语音角色明文/TLS 行为不变。OTA 的
+`ajp1_mqtt` 段带显式 `tls` 布尔 + `host`/`port`，固件据此决定 TLS
+（不按端口推断，TLS 口不必是 8883），cert bundle 校验证书链+主机名，
+TLS 失败不降级明文。TLS 未配置时 OTA **不下发** `ajp1_mqtt` 段
+（AJP1 桥保持离线、事件留设备离线队列），绝不下发明文段。
+
+生产配置（四个变量，口+证书+私钥齐备才生效，缺件启动日志会挑明）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `ELDER_MQTT_TLS_PORT` | TLS 监听口，如 `8883`（任意空闲口皆可，勿与明文口相同） |
+| `ELDER_MQTT_TLS_CERT_FILE` | 服务端证书 PEM（完整链）路径，容器内路径 |
+| `ELDER_MQTT_TLS_KEY_FILE` | 服务端私钥 PEM 路径，容器内路径 |
+| `ELDER_MQTT_TLS_HOST` | 下发给固件的主机名，**必须是证书 SAN 覆盖的域名** |
+
+证书准备：需要一个**域名**（如 `mqtt.你的域名`，DNS 指向服务器）+
+**受信 CA** 签发的证书（Let's Encrypt 即可，固件 cert bundle 内置
+公开 CA 根，自签证书会被拒绝）。IP 直连不行：公开 CA 不给裸 IP 签
+长期证书，且固件校验证书 SAN 与连接主机名一致，IP 不在 SAN 里
+必然失败。证书/私钥文件挂载进容器（如 compose `volumes` 挂到
+`/data/certs/`，私钥权限 600、只读挂载），env 填容器内路径；
+compose 还要放行 TLS 口。证书续期后重启服务加载新证书
+（当前不热加载）。
+
+开发/冒烟可用 `ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=1` 放行明文
+（后端）+ 固件 `CONFIG_ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=y`，
+两边都要开；**生产绝不能开**（口令与家庭事件明文裸奔）。
+自动化覆盖：`tools/smoke_ajp1_mqtt.py` 第 10 组（含自签证书
+TLS 子进程全流程与变异 M3）；固件证书校验本身需真机验。
+
+#### 1.13.7 与 WebSocket 通道的分工
 
 | | WebSocket（默认） | MQTT + UDP（F1） |
 | --- | --- | --- |

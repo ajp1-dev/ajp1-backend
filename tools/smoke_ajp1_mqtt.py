@@ -20,11 +20,21 @@
    broker 同源）；只开 AJP1（ELDER_MQTT_PORT=0）时 OTA 有
    ajp1_mqtt 段（endpoint :1883）但**没有** mqtt 段——存量设备
    不会被切语音通道。hub/status online:false 置离线、true 置在线。
+10. AJP1 强制 TLS（第二批）：主进程以
+    ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=1 跑（放行路径，上面 1-9 组
+    的明文 AJP1 连接即此路径）；关掉放行后明文 AJP1 拒连
+    （0x05）、语音明文不受影响、OTA 不下发 ajp1_mqtt 段。
+    TLS 全流程在子进程里跑（--tls-child，自签证书、未放行
+    明文）：明文 AJP1 拒连、TLS AJP1 连接/订阅/快照/事件/
+    命令下行全通、语音明文与语音 TLS 都不受影响、OTA 段
+    tls=true + TLS 主机/端口且无关闭校验字段。子进程断言由
+    父进程逐条核对 [OK] 行（防子进程假绿）。
 
 反向变异（防假绿，本脚本自己跑）
 --------------------------------
 M1 去重判据失效（ingest_event 的 uid 查重改 False）→ 第 3 组去重断言变红。
 M2 ACL 判据失效（resolve_home 的 hub 不匹配改 False）→ 第 6 组 ACL 断言变红。
+M3 AJP1 明文拒连门控失效 → 第 10 组明文拒连断言变红。
 变异子进程用 import hook 在内存里改写 app/ajp1/service.py，不落盘；
 各自用 +100 的 HTTP/MQTT 口，不与父进程抢端口。跳过变异：--no-mutation。
 
@@ -38,9 +48,11 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -56,6 +68,7 @@ from smoke_ports import guard_port, release_port, resolve_port  # noqa: E402
 
 HTTP_PORT = resolve_port("smoke_ajp1_mqtt")
 MQTT_PORT = int(os.environ.get("SMOKE_AJP1_MQTT_PORT", "18184"))
+TLS_PORT = int(os.environ.get("SMOKE_AJP1_TLS_PORT", str(MQTT_PORT + 2000)))
 JWT_SECRET = "smoke-ajp1-secret-0123456789abcdef"
 
 HOME_ID = "a1" * 16                 # 32 位小写 hex
@@ -89,6 +102,12 @@ MUTATIONS: dict[str, tuple[str, str, str, list[str]]] = {
         "        if home.hub_device_id != dev_id:",
         "        if False:  # 变异：ACL 失效",
         ["第 6 条 ★ 别人家网关往本家主题发事件不落库（ACL）"],
+    ),
+    "M3": (
+        "app/voice/mqtt_udp.py",
+        "                    and not config.AJP1_MQTT_ALLOW_PLAINTEXT):",
+        "                    and False):  # 变异：AJP1 明文拒连失效",
+        ["第 10 条 ★ 未放行时明文 AJP1 拒连(0x05)"],
     ),
 }
 
@@ -125,8 +144,15 @@ def _install_mutation_hook(mid: str) -> None:
 
 
 # ================================================================ 起服务
-def start_server() -> object:
-    """后台线程跑 app。环境变量必须在 import app.* 之前设好。"""
+def start_server(tls: bool = False) -> object:
+    """后台线程跑 app。环境变量必须在 import app.* 之前设好。
+
+    tls=False（主进程）：明文放行开、无 TLS 配置——1-9 组与
+    第 10 组的 monkeypatch 拒连检查在此形态跑。
+    tls=True（--tls-child 子进程）：TLS 完整配置（证书路径由
+    父进程经 SMOKE_TLS_CERT_FILE/SMOKE_TLS_KEY_FILE 传入）、
+    明文**不**放行——生产形态。
+    """
     db = Path(tempfile.gettempdir()) / f"elder_smoke_ajp1_{os.getpid()}.db"
     if db.exists():
         db.unlink()
@@ -136,6 +162,17 @@ def start_server() -> object:
     os.environ["ELDER_AJP1_MQTT"] = "1"
     os.environ["ELDER_MQTT_PORT"] = str(MQTT_PORT)
     os.environ["ELDER_MQTT_UDP_PORT"] = str(MQTT_PORT + 1000)
+    if tls:
+        os.environ.pop("ELDER_AJP1_MQTT_ALLOW_PLAINTEXT", None)
+        os.environ["ELDER_MQTT_TLS_PORT"] = str(TLS_PORT)
+        os.environ["ELDER_MQTT_TLS_CERT_FILE"] = os.environ["SMOKE_TLS_CERT_FILE"]
+        os.environ["ELDER_MQTT_TLS_KEY_FILE"] = os.environ["SMOKE_TLS_KEY_FILE"]
+        os.environ["ELDER_MQTT_TLS_HOST"] = "127.0.0.1"
+    else:
+        os.environ["ELDER_AJP1_MQTT_ALLOW_PLAINTEXT"] = "1"
+        for k in ("ELDER_MQTT_TLS_PORT", "ELDER_MQTT_TLS_CERT_FILE",
+                  "ELDER_MQTT_TLS_KEY_FILE", "ELDER_MQTT_TLS_HOST"):
+            os.environ.pop(k, None)
     for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
         os.environ.pop(k, None)
 
@@ -231,10 +268,22 @@ class FakeHub:
     前缀分角色，口令 HMAC 绑 client_id 全串，两者不可互用。
     """
 
-    def __init__(self, mac: str, role: str = "ajp1") -> None:
+    def __init__(self, mac: str, role: str = "ajp1",
+                 use_tls: bool = False) -> None:
         self.mac = mac
         self.role = role
-        self.sock = socket.create_connection(("127.0.0.1", MQTT_PORT), timeout=10)
+        raw = socket.create_connection(
+            ("127.0.0.1", TLS_PORT if use_tls else MQTT_PORT), timeout=10)
+        if use_tls:
+            # 测试客户端用自签证书且不校验：这里测的是 broker 的
+            # TLS 监听与角色门控；证书链+主机名校验是固件侧
+            # esp_crt_bundle 的职责（主机决策测试 + 真机验收），
+            # 冒烟不假装覆盖它。
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            raw = ctx.wrap_socket(raw, server_hostname="127.0.0.1")
+        self.sock = raw
         self.buf = b""
         self.inbox: list[tuple[str, bytes]] = []   # 收到的下行 publish
         self._pid = 0
@@ -587,6 +636,14 @@ def run_checks() -> None:
           and sec.get("password") == expect_pw
           and sec.get("endpoint", "").endswith(f":{MQTT_PORT}"),
           f"sec={ {k: sec.get(k) for k in ('endpoint', 'client_id')} }")
+    check("第 10 条 明文放行形态 OTA 段显式 tls=false + host/port，"
+          "无关闭校验字段",
+          sec.get("tls") is False
+          and sec.get("port") == MQTT_PORT
+          and bool(sec.get("host"))
+          and not ({"verify", "insecure", "skip_verify", "tls_verify",
+                    "allow_insecure"} & set(sec)),
+          f"sec_keys={sorted(sec)} tls={sec.get('tls')!r}")
     # 只开 AJP1：monkeypatch 进程内 config（服务与本脚本同进程），
     # OTA 必须有 ajp1_mqtt（:1883）而没有 mqtt——存量不切语音通道。
     from app import config as app_config
@@ -598,6 +655,7 @@ def run_checks() -> None:
         app_config.MQTT_PORT = saved_port
     check("第 9 条 ★ 只开 AJP1 时 OTA 有 ajp1_mqtt(:1883) 无 mqtt 段",
           "mqtt" not in ajp1_only
+          and (ajp1_only.get("ajp1_mqtt") or {}).get("tls") is False
           and (ajp1_only.get("ajp1_mqtt") or {}).get(
               "endpoint", "").endswith(":1883"),
           f"keys={sorted(ajp1_only)} "
@@ -632,6 +690,195 @@ def run_checks() -> None:
     check("第 8 条 AJP1 未启用时 AJP1 角色拒连(0x05)",
           acode3 == 0x05, f"ajp1={acode3:#x}")
 
+    # ---- AJP1 强制 TLS：关掉明文放行（生产默认形态，无 TLS 配置）----
+    # broker 与 OTA 段都动态读 config 属性，monkeypatch 即切换形态。
+    saved_allow = app_config.AJP1_MQTT_ALLOW_PLAINTEXT
+    try:
+        app_config.AJP1_MQTT_ALLOW_PLAINTEXT = False
+        plain_ajp1 = FakeHub(MAC_HUB1, role="ajp1")
+        pcode = plain_ajp1.connect()
+        plain_ajp1.close()
+        plain_voice = FakeHub(MAC_HUB1, role="voice")
+        pvcode = plain_voice.connect()
+        plain_voice.close()
+        no_tls_ota = ota(MAC_HUB1)
+    finally:
+        app_config.AJP1_MQTT_ALLOW_PLAINTEXT = saved_allow
+    check("第 10 条 ★ 未放行时明文 AJP1 拒连(0x05)",
+          pcode == 0x05, f"ajp1={pcode:#x}")
+    check("第 10 条 未放行时语音明文不受影响(CONNACK=0)",
+          pvcode == 0, f"voice={pvcode:#x}")
+    check("第 10 条 ★ TLS 未配置且未放行时 OTA 不下发 ajp1_mqtt 段",
+          "ajp1_mqtt" not in no_tls_ota, f"keys={sorted(no_tls_ota)}")
+    # 放行路径显式再验一次（1-9 组全程即此路径，这里点名断言）
+    allow_hub = FakeHub(MAC_HUB1, role="ajp1")
+    allow_code = allow_hub.connect()
+    allow_hub.close()
+    check("第 10 条 ALLOW_PLAINTEXT=1 放行明文 AJP1(CONNACK=0)",
+          allow_code == 0, f"ajp1={allow_code:#x}")
+
+
+# ================================================================ TLS 子进程
+def run_tls_checks() -> None:
+    """生产形态全流程：TLS 已配置、明文未放行（--tls-child）。"""
+    seeded = seed()
+    tok1 = seeded["token1"]
+    home_topic = f"elder/{HOME_ID}"
+
+    plain = FakeHub(MAC_HUB1, role="ajp1")
+    pcode = plain.connect()
+    plain.close()
+    check("第 10 条 TLS 形态明文 AJP1 拒连(0x05)", pcode == 0x05,
+          f"ajp1={pcode:#x}")
+
+    hub = FakeHub(MAC_HUB1, role="ajp1", use_tls=True)
+    code = hub.connect()
+    check("第 10 条 TLS AJP1 鉴权连接 CONNACK=0", code == 0,
+          f"code={code}")
+    granted = hub.subscribe(f"{home_topic}/device/+/command")
+    check("第 10 条 TLS 订阅命令通配主题 granted=0", granted == 0,
+          f"granted={granted:#x}")
+    snapshot = {"v": 1, "devices": [
+        {"node_id": NODE_RADAR, "device_type": 0, "name": "卫生间雷达",
+         "room": 2, "pairing_level": 1, "battery": 90, "online": True},
+    ]}
+    ok = hub.publish_qos1(f"{home_topic}/hub/devices",
+                          json.dumps(snapshot).encode())
+    status, body = api("GET", "/api/ajp1/devices", tok1)
+    devs = {d["node_id"]: d for d in body.get("devices", [])}
+    check("第 10 条 TLS 注册表快照落库（API 可见）",
+          ok and status == 200 and NODE_RADAR in devs,
+          f"ack={ok} status={status} devs={list(devs)}")
+    fall = {"v": 1,
+            "event_id": {"node_id": NODE_RADAR, "key_epoch": 0,
+                         "boot": 1, "seq": 1},
+            "event": 3, "name": "fall_confirmed", "level": 3,
+            "ts": int(time.time()), "data": {"room": "bathroom",
+                                             "conf": 92},
+            "cap": {"battery": 88}}
+    ok = hub.publish_qos1(f"{home_topic}/device/{NODE_RADAR}/event",
+                          json.dumps(fall).encode())
+    status, body = api("GET", "/api/ajp1/events?level=3", tok1)
+    falls = [e for e in body.get("events", []) if e["event_no"] == 3]
+    check("第 10 条 TLS 跌倒事件落库（PUBACK 后 API 可查）",
+          ok and len(falls) == 1, f"ack={ok} falls={len(falls)}")
+    radar_pk = devs.get(NODE_RADAR, {}).get("id")
+    status, cmd = api("POST", "/api/ajp1/commands", tok1,
+                      {"device_id": radar_pk, "command": 64,
+                       "data": {"state": 1}})
+    down = hub.wait_downlink()
+    check("第 10 条 TLS 命令下行到达网关",
+          status == 201 and bool(down)
+          and json.loads(down[1]).get("command_id") == cmd.get("id"),
+          f"status={status} down={bool(down)}")
+    hub.close()
+
+    voice = FakeHub(MAC_HUB1, role="voice")
+    vcode = voice.connect()
+    hello = voice.wait_topic("devices/p2p/", timeout=10)
+    check("第 10 条 TLS 形态语音明文不受影响(CONNACK=0 且收到 hello)",
+          vcode == 0 and hello is not None,
+          f"voice={vcode:#x} hello={bool(hello)}")
+    voice.close()
+    voice_tls = FakeHub(MAC_HUB1, role="voice", use_tls=True)
+    vtcode = voice_tls.connect()
+    voice_tls.close()
+    check("第 10 条 语音走 TLS 同样接受(CONNACK=0)", vtcode == 0,
+          f"voice_tls={vtcode:#x}")
+
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{HTTP_PORT}/api/voice/ota", data=b"{}",
+        method="POST",
+        headers={"Content-Type": "application/json",
+                 "Device-Id": MAC_HUB1, "Client-Id": "smoke-ajp1-tls",
+                 "Activation-Version": "1"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        bound = json.loads(resp.read().decode("utf-8"))
+    sec = bound.get("ajp1_mqtt") or {}
+    check("第 10 条 ★ TLS 形态 OTA 段 tls=true + TLS 主机/端口，"
+          "无关闭校验字段",
+          sec.get("tls") is True
+          and sec.get("host") == "127.0.0.1"
+          and sec.get("port") == TLS_PORT
+          and sec.get("endpoint") == f"127.0.0.1:{TLS_PORT}"
+          and not ({"verify", "insecure", "skip_verify", "tls_verify",
+                    "allow_insecure"} & set(sec)),
+          f"sec={ {k: sec.get(k) for k in ('endpoint', 'host', 'port', 'tls')} }")
+
+
+def _make_self_signed() -> tuple[Path, Path]:
+    """生成自签证书（SAN: IP 127.0.0.1 + DNS localhost）供 TLS 子进程。
+
+    只证明 broker 能起 TLS 监听并完成握手；固件侧证书链校验
+    需要受信 CA 证书，自签在真机上会被 cert bundle 拒绝——
+    这正是生产必须配域名+受信 CA 的原因，冒烟不掩盖这一点。
+    """
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder()
+            .subject_name(name).issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(hours=1))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([
+                x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                x509.DNSName("localhost"),
+            ]), critical=False)
+            .sign(key, hashes.SHA256()))
+    tmp = Path(tempfile.mkdtemp(prefix="elder_smoke_tls_"))
+    cert_path = tmp / "cert.pem"
+    key_path = tmp / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()))
+    return cert_path, key_path
+
+
+TLS_REQUIRED = [
+    "第 10 条 TLS 形态明文 AJP1 拒连(0x05)",
+    "第 10 条 TLS AJP1 鉴权连接 CONNACK=0",
+    "第 10 条 TLS 跌倒事件落库（PUBACK 后 API 可查）",
+    "第 10 条 TLS 命令下行到达网关",
+    "第 10 条 TLS 形态语音明文不受影响(CONNACK=0 且收到 hello)",
+    "第 10 条 ★ TLS 形态 OTA 段 tls=true + TLS 主机/端口，无关闭校验字段",
+]
+
+
+def run_tls_child() -> bool:
+    """起 TLS 子进程并逐条核对它的 [OK] 行（防子进程假绿）。"""
+    cert_path, key_path = _make_self_signed()
+    env = dict(os.environ)
+    env["SMOKE_AJP1_MQTT_PORT"] = str(MQTT_PORT + 200)
+    env["SMOKE_AJP1_TLS_PORT"] = str(MQTT_PORT + 2200)
+    env["SMOKE_TLS_CERT_FILE"] = str(cert_path)
+    env["SMOKE_TLS_KEY_FILE"] = str(key_path)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()),
+             str(HTTP_PORT + 200), "--no-mutation", "--tls-child"],
+            capture_output=True, text=True, timeout=300, env=env)
+        out = proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired:
+        out, proc = "", None
+    missing = [n for n in TLS_REQUIRED if f"[OK] {n}" not in out]
+    ok = proc is not None and proc.returncode == 0 and not missing
+    check("第 10 条 ★ TLS 子进程全流程（自签证书、未放行明文）", ok,
+          f"exit={getattr(proc, 'returncode', 'timeout')} missing={missing}")
+    if not ok:
+        print(out[-4000:])
+    return ok
+
 
 def run_mutations() -> bool:
     """每条变异起一个子进程，要求指定断言变红。"""
@@ -663,6 +910,8 @@ def main() -> int:
     ap.add_argument("port", nargs="?", type=int, default=None)
     ap.add_argument("--no-mutation", action="store_true")
     ap.add_argument("--mutation", default=None)
+    ap.add_argument("--tls-child", action="store_true",
+                    help="内部用：以 TLS 生产形态起服务跑第 10 组 TLS 全流程")
     args = ap.parse_args()
     if args.mutation:
         _install_mutation_hook(args.mutation)
@@ -673,18 +922,26 @@ def main() -> int:
         return 2
     release_port(hold, HTTP_PORT)
 
-    start_server()
+    start_server(tls=args.tls_child)
     if not wait_ready():
         print("服务未就绪")
         return 2
-    run_checks()
+    if args.tls_child:
+        run_tls_checks()
+    else:
+        run_checks()
 
     failed = [n for n, ok, _d in results if not ok]
     print(f"\n通过 {len(results) - len(failed)}/{len(results)}")
     if failed:
         print("失败断言：", failed)
         return 1
-    if not args.no_mutation and not args.mutation:
+    # TLS 子进程不依赖变异开关：--no-mutation 也跑（它守的是
+    # 生产形态）；变异子进程不跑（端口与时长都翻倍且无增益）。
+    if not args.tls_child and not args.mutation:
+        if not run_tls_child():
+            return 1
+    if not args.no_mutation and not args.mutation and not args.tls_child:
         if not run_mutations():
             return 1
     return 0

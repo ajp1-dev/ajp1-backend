@@ -31,8 +31,10 @@ VoiceSession **一行不改**（除 hello 的一个可选改写钩子）就跑�
    ``signature_key`` 由 ``JWT_SECRET`` 确定性派生（见 :func:`signature_key`）——
    **不新增存储**，且轮换 JWT secret 时旧 MQTT 凭据自然失效（设备下一次
    OTA 轮询会拿到新的，固件只在值变化时才写 NVS）。
-2. **端口语义**：8883 = TLS + cert bundle，**其它端口 = 明文 TCP**。
-   Phase 1 只实现明文（见下「已知缺口」）。
+2. **端口语义**：语音固件 8883 = TLS + cert bundle、其它端口 =
+   明文 TCP（上游契约，语音通道仍明文，见下「已知缺口」）。
+   AJP1 连接不按端口推断：OTA 段显式 ``tls`` 标志决定，任意
+   端口可 TLS（见下「AJP1 强制 TLS」）。
 3. **固件从不 Subscribe**：由服务端（broker）按 client_id 自动订阅
    ``devices/p2p/{mac}``；设备只往 ``device-server`` publish。本实现**必须**
    复刻这点，否则设备收不到任何下行。
@@ -69,12 +71,32 @@ VoiceSession **一行不改**（除 hello 的一个可选改写钩子）就跑�
 AJP1 角色在 ``ELDER_AJP1_MQTT`` 未开时拒连——存量 NVS 里的旧凭据
 不能把设备带进没开的通道。
 
-⚠️ Phase 1 已知缺口（**不假装支持**）
+AJP1 强制 TLS（缺口补全第二批）
+--------------------------------
+AJP1 连接承载家庭事件与命令下行，**默认只接受 TLS 连接**：
+broker 在明文口之外另起 TLS 监听（``ELDER_MQTT_TLS_PORT`` +
+证书/私钥，见 config），明文口收到 AJP1 角色 CONNECT 一律拒连
+（0x05）；``ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=1`` 仅开发/冒烟放行。
+语音角色明文/TLS 都接受，行为不变。OTA ``ajp1_mqtt`` 段带显式
+``tls`` 布尔 + ``host``/``port``（固件据此决定 TLS，不由端口
+推断，非 8883 的 TLS 口也行）；TLS 未配置且未放行明文时**不下发
+该段**——宁可 AJP1 桥保持离线，也不下发一个会让固件误以为可
+明文连的段。段里**永不**出现关闭证书校验的字段。
+
+注意 broker 侧拒连的边界：CONNECT 里的口令在拒连前已经明文
+过网，拒连只能阻止会话建立、不能收回已暴露的口令。真正的
+第一道防线在固件侧（无 tls 标志拒绝明文连接，口令根本不上
+网）；broker 拒连是第二道，挡旧固件/手工客户端。
+
+⚠️ 已知缺口（**不假装支持**）
 ------------------------------------
-1. **明文 MQTT**：1883 上凭据可被网络攻击者截获并重放（口令是确定性的，
-   截获即获得该设备的完整 impersonation 能力）。TLS（8883）需要一张服务端
-   IP 的短期证书（固件 cert bundle 只认公开 CA），列为后续增量。
-   ⇒ **开启前必须确认 1883/UDP 只暴露在可信网络**，见 config.MQTT_PORT 注释。
+1. **语音通道仍明文**：1883 上语音凭据可被网络攻击者截获并重放
+   （口令是确定性的，截获即获得该设备的完整 impersonation
+   能力）。语音 TLS 需要证书与存量固件配合（固件按 8883 推断
+   TLS），不在本批范围。
+   ⇒ **开启语音 MQTT 前必须确认 1883/UDP 只暴露在可信网络**，
+   见 config.MQTT_PORT 注释。AJP1 角色不受此缺口影响（强制
+   TLS，见上）。
 2. **MQTT 主题是精确匹配 + 单层 ``+``**，不支持 ``#`` 通配符；下行 QoS
    恒 0（SUBACK granted 恒 0），上行 QoS 1 回 PUBACK、QoS 2 不实现
    （不回 PUBREC，固件不要用）。
@@ -93,8 +115,10 @@ import base64
 import hashlib
 import hmac
 import json
+import functools
 import logging
 import secrets
+import ssl
 import struct
 from typing import Any
 
@@ -196,12 +220,27 @@ def role_from_client_id(client_id: str) -> str:
 
 
 def broker_port() -> int:
-    """broker 实际监听口：语音显式配置优先，只开 AJP1 时默认 1883。
+    """broker 明文监听口：语音显式配置优先，只开 AJP1 时默认 1883。
 
-    OTA ``ajp1_mqtt`` 段的 endpoint 与 :meth:`MqttUdpServer.start` 必须
-    用同一个口径，两处各写一份迟早漂移成「下发 1883、监听别处」。
+    OTA ``ajp1_mqtt`` 段（明文放行形态）的 endpoint 与
+    :meth:`MqttUdpServer.start` 必须用同一个口径，两处各写一份
+    迟早漂移成「下发 1883、监听别处」。TLS 口是
+    ``config.MQTT_TLS_PORT``，与本函数无关。
     """
     return config.MQTT_PORT or (1883 if config.AJP1_MQTT else 0)
+
+
+def tls_configured() -> bool:
+    """TLS 是否已完整配置（口 + 证书 + 私钥三者齐备）。
+
+    只配一部分按未配置处理：OTA 段下发与 broker 监听共用这一个
+    判据，两处口径漂移的后果是「下发 tls=true 指向没在监听的
+    口」或「起了 TLS 监听却下发明文段」。缺件明细由 broker
+    启动日志挑明（:meth:`MqttUdpServer.start`）。
+    """
+    return (config.MQTT_TLS_PORT > 0
+            and bool(config.MQTT_TLS_CERT_FILE)
+            and bool(config.MQTT_TLS_KEY_FILE))
 
 
 def mqtt_username() -> str:
@@ -267,8 +306,8 @@ def mqtt_section(mac: str, host: str) -> dict[str, Any]:
     }
 
 
-def ajp1_mqtt_section(mac: str, host: str) -> dict[str, Any]:
-    """OTA 响应的 ``ajp1_mqtt`` 段：AJP1 独立连接的 broker 地址与凭据。
+def ajp1_mqtt_section(mac: str, host: str) -> dict[str, Any] | None:
+    """OTA 响应的 ``ajp1_mqtt`` 段：AJP1 独立连接的地址、安全配置与凭据。
 
     **刻意与 ``mqtt`` 段分开**（③c 凭据下发）：固件 ``ota.cc`` 只认
     ``mqtt`` 段并据此切语音通道，独立段名让存量固件完全忽略它——开
@@ -276,14 +315,43 @@ def ajp1_mqtt_section(mac: str, host: str) -> dict[str, Any]:
     WebSocket，更不会）。新固件把本段存进 NVS ``ajp1_mqtt`` 命名空间，
     AJP1 桥只从那里取凭据，与语音 ``mqtt`` 命名空间互不覆盖。
 
-    endpoint 端口走 :func:`broker_port`：语音 MQTT 开时与 ``mqtt`` 段
-    同口，只开 AJP1 时是默认 1883。无 publish/subscribe 主题字段——
-    AJP1 主题由 home_id 现场拼（elder/{home_id}/...），下发了也是错的。
+    显式安全配置（第二批）：段带 ``tls`` 布尔 + ``host``/``port``，
+    固件据 ``tls`` 决定是否 TLS，**不由端口推断**（非 8883 的 TLS
+    口合法）。``endpoint``（host:port 合并串）保留给只认旧格式的
+    固件；新固件优先读 host/port/tls 三字段。三种形态：
+
+    * TLS 已配置 → ``tls=true``、host=``ELDER_MQTT_TLS_HOST``（未配
+      则用传入的推导 host）、port=TLS 口；
+    * TLS 未配置但 ``ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=1``（仅开发/
+      冒烟）→ ``tls=false``、port=:func:`broker_port` 明文口；
+    * 两者皆否 → **返回 None，不下发段**。选「不下发」而非
+      「tls=true 但无可用端口」：后者会把不可用凭据写进设备 NVS
+      覆盖旧值，且固件无从区分「服务端没配好」与「网络故障」；
+      不下发则 AJP1 桥保持离线、事件留离线队列，运维配好证书后
+      下一次 OTA 轮询自动恢复。原则：不得让固件误以为可明文连。
+
+    段里**永不**出现关闭证书校验的字段（verify/insecure 之类）：
+    校验策略是固件的编译期决定，不接受服务端下发降级。无
+    publish/subscribe 主题字段——AJP1 主题由 home_id 现场拼
+    （elder/{home_id}/...），下发了也是错的。
     """
+    if tls_configured():
+        tls_host = config.MQTT_TLS_HOST or host
+        port = config.MQTT_TLS_PORT
+        use_tls = True
+    elif config.AJP1_MQTT_ALLOW_PLAINTEXT:
+        tls_host = host
+        port = broker_port()
+        use_tls = False
+    else:
+        return None
     cid = mqtt_ajp1_client_id(mac)
     user = mqtt_username()
     return {
-        "endpoint": f"{host}:{broker_port()}",
+        "endpoint": f"{tls_host}:{port}",
+        "host": tls_host,
+        "port": int(port),
+        "tls": use_tls,
         "client_id": cid,
         "username": user,
         "password": mqtt_password(cid, user),
@@ -637,10 +705,13 @@ class _MqttConn:
     """一条设备 MQTT TCP 连接的生命周期。"""
 
     def __init__(self, server: MqttUdpServer, reader: asyncio.StreamReader,
-                 writer: asyncio.StreamWriter) -> None:
+                 writer: asyncio.StreamWriter, tls: bool = False) -> None:
         self.server = server
         self.reader = reader
         self.writer = writer
+        # 这条连接是否经 TLS 监听进来。AJP1 角色门控据此判定，
+        # 不看端口号（TLS 口可任意配、明文口也可配成 8883）。
+        self.tls = tls
         self.session: _MqttSession | None = None
         self.subs: set[str] = set()
         self.closed = False
@@ -698,6 +769,19 @@ class _MqttConn:
                 self.writer.write(connack(False, 0x05))
                 await self.writer.drain()
                 return
+            # AJP1 强制 TLS：明文口的 AJP1 角色一律拒连，除非
+            # 开发/冒烟显式放行。语音角色不受此门控（明文/TLS
+            # 行为不变）。注：口令已明文过网，拒连挡的是会话
+            # 与数据面；口令不上网靠固件侧拒绝明文连接。
+            if (self.role == ROLE_AJP1 and not self.tls
+                    and not config.AJP1_MQTT_ALLOW_PLAINTEXT):
+                log.warning("[mqtt] AJP1 CONNECT 被拒（明文连接，"
+                            "AJP1 强制 TLS；开发环境设 "
+                            "ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=1 "
+                            "放行）：%s", self.mac)
+                self.writer.write(connack(False, 0x05))
+                await self.writer.drain()
+                return
             # 过了门控即在册（CONNACK 写失败也会走 forget 收尸）；
             # 必须在接管旧连接之前置位，旧连接的 forget 才看得到替身。
             self.accepted = True
@@ -714,8 +798,9 @@ class _MqttConn:
                     return
             self.writer.write(connack(False, 0x00))
             await self.writer.drain()
-            log.info("[mqtt] 设备 %s 已连接（role=%s client_id=%s）",
-                     self.mac, self.role, info["client_id"])
+            log.info("[mqtt] 设备 %s 已连接（role=%s tls=%s client_id=%s）",
+                     self.mac, self.role, "是" if self.tls else "否",
+                     info["client_id"])
             # hub 在线只认 AJP1 连接：语音连接在场不代表网关事件面
             # 可达，命令投递与离线判定都以 AJP1 连接为准。
             handler = self.server.ajp1_handler
@@ -886,6 +971,7 @@ class MqttUdpServer:
         self._conns: set[_MqttConn] = set()
         self._peers: dict[tuple[str, int], str] = {}     # udp addr -> mac
         self._tcp: asyncio.AbstractServer | None = None
+        self._tcp_tls: asyncio.AbstractServer | None = None
         self._udp: asyncio.DatagramTransport | None = None
         self._udp_proto: _UdpProtocol | None = None
 
@@ -893,19 +979,67 @@ class MqttUdpServer:
     async def start(self) -> None:
         # broker 口与 OTA ajp1_mqtt 段下发同源（broker_port）。
         # UDP 音频面只服务语音通道，语音未启用时不起（少一个暴露面）。
+        # 明文监听恒起（语音通道 + AJP1 拒连的明确 CONNACK）；
+        # TLS 监听在完整配置时另起，AJP1 角色只认它（或明文放行）。
         port = broker_port()
         self._tcp = await asyncio.start_server(
-            self._handle_conn, config.MQTT_BIND_HOST, port)
+            functools.partial(self._handle_conn, tls=False),
+            config.MQTT_BIND_HOST, port)
+        tls_desc = "关"
+        if tls_configured():
+            if config.MQTT_TLS_PORT == port:
+                raise RuntimeError(
+                    f"ELDER_MQTT_TLS_PORT（{config.MQTT_TLS_PORT}）与明文"
+                    f" broker 口相同，TLS 与明文不能同口监听；"
+                    f"请给 TLS 换一个端口（不必是 8883）。")
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            try:
+                ctx.load_cert_chain(config.MQTT_TLS_CERT_FILE,
+                                    config.MQTT_TLS_KEY_FILE)
+            except (OSError, ssl.SSLError) as exc:
+                # 显式配了 TLS 却加载不了：启动失败挑明，不静默
+                # 降级成无 TLS（那会让 OTA 下发 tls=true 指向
+                # 死口、AJP1 全体离线且只有设备侧日志）。
+                raise RuntimeError(
+                    f"MQTT TLS 证书加载失败：cert={config.MQTT_TLS_CERT_FILE!r} "
+                    f"key={config.MQTT_TLS_KEY_FILE!r}：{exc}。"
+                    f"检查路径（容器内路径）、文件权限与证书/私钥是否配对；"
+                    f"不想用 TLS 就把 ELDER_MQTT_TLS_PORT 设回 0。") from exc
+            self._tcp_tls = await asyncio.start_server(
+                functools.partial(self._handle_conn, tls=True),
+                config.MQTT_BIND_HOST, config.MQTT_TLS_PORT, ssl=ctx)
+            tls_desc = f"{config.MQTT_BIND_HOST}:{config.MQTT_TLS_PORT}"
+        elif (config.MQTT_TLS_PORT > 0 or config.MQTT_TLS_CERT_FILE
+              or config.MQTT_TLS_KEY_FILE):
+            # 配了一部分：按未配置处理，但必须挑明缺哪件——
+            # 否则运维以为 TLS 开了，实际 AJP1 段根本没下发。
+            missing = [name for name, ok in (
+                ("ELDER_MQTT_TLS_PORT", config.MQTT_TLS_PORT > 0),
+                ("ELDER_MQTT_TLS_CERT_FILE", bool(config.MQTT_TLS_CERT_FILE)),
+                ("ELDER_MQTT_TLS_KEY_FILE", bool(config.MQTT_TLS_KEY_FILE)),
+            ) if not ok]
+            log.warning("MQTT TLS 配置不完整（缺 %s），按未配置处理："
+                        "不起 TLS 监听、OTA 不下发 tls=true 的 "
+                        "ajp1_mqtt 段%s", "、".join(missing),
+                        "（明文放行已开，下发 tls=false 段）"
+                        if config.AJP1_MQTT_ALLOW_PLAINTEXT
+                        else "（AJP1 桥将保持离线）")
+        if config.AJP1_MQTT_ALLOW_PLAINTEXT:
+            log.warning("ELDER_AJP1_MQTT_ALLOW_PLAINTEXT=1：AJP1 明文"
+                        "连接已放行（仅开发/冒烟，生产绝不能开）")
         if config.MQTT_PORT > 0:
             loop = asyncio.get_running_loop()
             self._udp, self._udp_proto = await loop.create_datagram_endpoint(
                 lambda: _UdpProtocol(self),
                 local_addr=(config.MQTT_BIND_HOST, config.MQTT_UDP_PORT))
-        log.info("MQTT 传输已启动：broker %s:%d（**明文**，仅限可信网络）"
-                 "语音=%s AJP1=%s UDP=%s",
-                 config.MQTT_BIND_HOST, port,
+        log.info("MQTT 传输已启动：broker 明文 %s:%d（仅限可信网络）"
+                 "TLS=%s 语音=%s AJP1=%s（%s）UDP=%s",
+                 config.MQTT_BIND_HOST, port, tls_desc,
                  "开" if config.MQTT_PORT > 0 else "关",
                  "开" if config.AJP1_MQTT else "关",
+                 "明文放行" if config.AJP1_MQTT_ALLOW_PLAINTEXT
+                 else "强制 TLS",
                  config.MQTT_UDP_PORT if config.MQTT_PORT > 0 else "关")
 
     async def stop(self) -> None:
@@ -923,10 +1057,14 @@ class MqttUdpServer:
         if self._tcp is not None:
             self._tcp.close()
             await self._tcp.wait_closed()
+        if self._tcp_tls is not None:
+            self._tcp_tls.close()
+            await self._tcp_tls.wait_closed()
         log.info("MQTT+UDP 传输已停止")
 
     async def _handle_conn(self, reader: asyncio.StreamReader,
-                           writer: asyncio.StreamWriter) -> None:
+                           writer: asyncio.StreamWriter,
+                           tls: bool = False) -> None:
         if len(self._conns) >= config.MQTT_MAX_CONNS:
             log.warning("[mqtt] 连接数达上限 %d，拒绝新连接",
                         config.MQTT_MAX_CONNS)
@@ -935,7 +1073,7 @@ class MqttUdpServer:
             except Exception:  # noqa: BLE001
                 pass
             return
-        conn = _MqttConn(self, reader, writer)
+        conn = _MqttConn(self, reader, writer, tls=tls)
         self._conns.add(conn)
         try:
             await conn.run()
