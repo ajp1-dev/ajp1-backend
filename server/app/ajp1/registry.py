@@ -68,6 +68,11 @@ COMMAND_NAMES: dict[int, str] = {
     70: "switch_set",
 }
 
+# 危险命令（评估表 #19/#20）：取消告警、确认 SOS、换钥。家属端 API
+# 对这三类加分级授权（owner/admin + 二次确认 + 审计 + 更严限速），
+# 见 routers/ajp1.py。其余命令维持既有 owner 可见性口径。
+DANGEROUS_COMMANDS: frozenset[int] = frozenset({66, 67, 69})
+
 # 设备类型枚举。
 DEVICE_TYPE_NAMES: dict[int, str] = {
     0: "radar",
@@ -271,32 +276,74 @@ def validate_event_payload(obj: object) -> str | None:
     return None
 
 
+# 每命令 data 字段白名单（线级 §8.6）：字段 -> (必填, 整数闭区间或 None)。
+# None 表示非整数字段（仅 cancel.event_id，单独校验形态）。
+# 白名单外字段一律拒绝：命令 payload 直接翻译成空口 CBOR 下发，
+# 静默透传未知字段等于给网关/设备留未定义输入面。
+COMMAND_DATA_FIELDS: dict[int, dict[str, tuple[bool, tuple[int, int] | None]]] = {
+    64: {"state": (True, (0, 2)), "bri": (False, (0, 100))},
+    65: {"slot": (True, (1, 16)), "mode": (True, (0, 2))},
+    66: {},
+    67: {"event_id": (True, None), "cancel_reason": (True, (0, 5))},
+    68: {},
+    69: {},
+    70: {"state": (True, (0, 1))},
+}
+
+_EVENT_ID_HEX28_RE = re.compile(r"[0-9a-f]{28}")
+
+
+def _validate_cancel_event_id(value: object) -> str | None:
+    """cancel 的 event_id 两种形态（与固件 ajp1_mqtt_cmd.c 同口径）：
+    28 位小写 hex 串（14B event_id），或
+    {node_id, key_epoch, boot, seq} 对象（键集严格相等）。"""
+    if isinstance(value, str):
+        if _EVENT_ID_HEX28_RE.fullmatch(value) is None:
+            return "cancel 的 data.event_id 字符串形态必须是 28 位小写十六进制"
+        return None
+    if isinstance(value, dict):
+        if set(value) != {"node_id", "key_epoch", "boot", "seq"}:
+            return "cancel 的 data.event_id 对象键集必须是 node_id/key_epoch/boot/seq"
+        return _validate_event_id(value)
+    return "cancel 的 data.event_id 必须是 28 位 hex 串或身份对象"
+
+
 def validate_command(command_no: object, data: object) -> str | None:
-    """校验下行命令 payload。合法返回 None，非法返回中文原因。"""
+    """校验下行命令 payload（全命令严格白名单）。合法返回 None，
+    非法返回中文原因（API 层转 422）。
+
+    字段集与量程真源：线级规范 §8.6 + 固件 ajp1_mqtt_cmd.c 翻译层
+    （light_set.state 0-2 含切换、bri 线级量程 0-100 不再钳位放行、
+    remind.slot 1-16、cancel_reason 0-5）。无 data 命令
+    （sos_confirm/device_query/rekey）只接受 null 或空对象——
+    rekey 的 epoch/nonce/HMAC 由网关状态机生成，API 侧不许夹带。
+    """
     if not _is_int(command_no) or command_no not in COMMAND_NAMES:
         return f"未知命令号: {command_no!r}"
 
     if data is not None and not isinstance(data, dict):
         return "命令 data 必须是对象或 null"
+    data = data or {}
 
-    if command_no == 64:
-        # light_set 的 state 若存在，只允许 0/1/2；未携带 state 由业务层按默认值处理。
-        if isinstance(data, dict) and "state" in data:
-            state = data["state"]
-            if not _is_int(state) or state not in (0, 1, 2):
-                return "light_set 的 data.state 必须是 0/1/2 的整数"
-
-    if command_no == 67:
-        # cancel 必须带 event_id 与 cancel_reason，否则无法定位取消对象和审计原因。
-        if not isinstance(data, dict):
-            return "cancel 命令 data 必须是对象"
-        if "event_id" not in data:
-            return "cancel 命令 data 缺少必填字段 event_id"
-        if "cancel_reason" not in data:
-            return "cancel 命令 data 缺少必填字段 cancel_reason"
-
+    fields = COMMAND_DATA_FIELDS[command_no]
+    unknown = sorted(set(data) - set(fields))
+    if unknown:
+        return (f"{COMMAND_NAMES[command_no]} 的 data 含白名单外字段: "
+                f"{', '.join(unknown)}")
+    for field, (required, int_range) in fields.items():
+        if field not in data:
+            if required:
+                return f"{COMMAND_NAMES[command_no]} 的 data 缺少必填字段 {field}"
+            continue
+        if field == "event_id":
+            err = _validate_cancel_event_id(data[field])
+            if err is not None:
+                return err
+        elif int_range is not None and not _is_int_in_range(
+                data[field], int_range[0], int_range[1]):
+            return (f"{COMMAND_NAMES[command_no]} 的 data.{field} 必须是 "
+                    f"{int_range[0]}-{int_range[1]} 的整数")
     return None
-
 
 def event_uid(home_id: str, event_id: dict) -> str:
     """生成设备事件去重键。

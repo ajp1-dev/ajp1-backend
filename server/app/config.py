@@ -516,8 +516,16 @@ SUPPORT_EMAIL = os.getenv("ELDER_SUPPORT_EMAIL", "").strip()
 #     且必须是设备可达的地址（内网设备给内网地址）。GitHub Actions artifact
 #     有保留期限，生产要放稳定位置。
 # 完整运维口径见 docs/DEPLOY.md §1.10。
+#
+# 防回滚（评估表 #23）：下发段永不带 force；配置版本低于历史已下发
+# 最高版本（水位）时拒绝下发并告警；url 只许 https（固件侧同样拒
+# 明文）。裁决纯函数在 app/firmware_meta.py。水位默认存 DB 文件同
+# 目录的 firmware_hwm.txt（跨重启不倒退）；ELDER_FIRMWARE_HWM_FILE
+# 可显式指定路径（冒烟隔离/特殊部署）。非 sqlite 部署无 DB_PATH 时
+# 退化为进程内水位并告警——重启后靠固件侧 NVS 水位兜底。
 FIRMWARE_VERSION = os.getenv("ELDER_FIRMWARE_VERSION", "").strip()
 FIRMWARE_URL = os.getenv("ELDER_FIRMWARE_URL", "").strip()
+FIRMWARE_HWM_FILE = os.getenv("ELDER_FIRMWARE_HWM_FILE", "").strip()
 
 # ---------------------------------------------------------------- 自研语音链路
 # ⚠️ 这里**不再是** xiaozhi-esp32-server。

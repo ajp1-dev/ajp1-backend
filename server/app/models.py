@@ -1848,3 +1848,52 @@ class Ajp1Command(Base):
         DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True)
+
+
+class Ajp1CommandAudit(Base):
+    """AJP1 命令下发审计（评估表 #19/#20 危险命令分级）。
+
+    既有审计表均不可复用：reminder_audits 绑 reminder/device、
+    admin_preset_audits 绑人格预设且明文禁止塞入其它内容、
+    agent_persona_audits 是对话推断流水。故新表（create_all
+    对老库同样建新表，无需 schema_patch 补列）。
+
+    记录范围：危险命令（sos_confirm/cancel/rekey）的全部尝试
+    （accepted 与 rejected，含越权 404、二次确认缺失、白名单
+    拒绝、限速拒绝），以及管理员下发的普通命令（accepted）。
+    普通 owner 命令不记——ajp1_commands.created_by 已可追溯，
+    审计表只承载需要事后回答「谁在何时对哪家哪台设备下过
+    危险命令、结果如何」的流水。actor_username/actor_role 为
+    当时快照（owner/admin/other），用户改名/改权限后仍可还原。
+    detail 存结构化上下文（auth_level、cancel 目标事件级别、
+    拒绝码），不存 payload 全文（命令本体在 ajp1_commands）。
+    """
+
+    __tablename__ = "ajp1_command_audits"
+    __table_args__ = (
+        Index("ix_ajp1_cmd_audit_home_created", "home_pk", "created_at"),
+        Index("ix_ajp1_cmd_audit_actor_created", "actor_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    home_pk: Mapped[int] = mapped_column(
+        ForeignKey("ajp1_homes.id"), nullable=False, index=True)
+    device_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("ajp1_devices.id"), nullable=True, index=True)
+    #: accepted 时指向落库的命令；rejected 时为空（命令未创建）。
+    command_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("ajp1_commands.id"), nullable=True)
+    actor_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True)
+    actor_username: Mapped[str] = mapped_column(String(64), default="")
+    #: owner（home.owner_id 本人）/ admin（is_admin 非 owner）/ other
+    actor_role: Mapped[str] = mapped_column(String(16), default="other")
+    command_no: Mapped[int] = mapped_column(Integer)
+    command_name: Mapped[str] = mapped_column(String(48), default="")
+    #: accepted / rejected
+    result: Mapped[str] = mapped_column(String(16), default="rejected")
+    #: 危险命令二次确认时填写的人话原因（§12 取消须记原因）。
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True)

@@ -1001,7 +1001,12 @@ def t_ota_firmware(ids: dict) -> None:
 
     version = "2.0.5"
     url = "https://152.136.230.132/firmware/xiaozhi-2.0.5.bin"
-    keys = ("ELDER_FIRMWARE_VERSION", "ELDER_FIRMWARE_URL")
+    keys = ("ELDER_FIRMWARE_VERSION", "ELDER_FIRMWARE_URL",
+            "ELDER_FIRMWARE_HWM_FILE")
+    # 防回滚水位文件隔离到本冒烟的 DB 旁并清零：水位跨重启持久化，
+    # 不隔离会让上一轮的水位挡住本轮的 2.0.5（假红且与被测逻辑无关）。
+    hwm_file = DB_PATH.with_name(DB_PATH.stem + "_firmware_hwm.txt")
+    hwm_file.unlink(missing_ok=True)
 
     def _reload_and_probe(env: dict[str, str]) -> tuple[int, dict, int, dict]:
         """按 env 重载 config，返回 ``(未绑定码, 未绑定响应, 已绑定码, 已绑定响应)``。
@@ -1013,6 +1018,7 @@ def t_ota_firmware(ids: dict) -> None:
         """
         for key in keys:
             os.environ.pop(key, None)
+        os.environ["ELDER_FIRMWARE_HWM_FILE"] = str(hwm_file)
         for key, value in env.items():
             os.environ[key] = value
         importlib.reload(_config)
@@ -1073,6 +1079,40 @@ def t_ota_firmware(ids: dict) -> None:
         # 新段不能挤掉既有段：已绑定路径的 websocket 是设备的命脉
         check("1d · firmware 段不挤掉 websocket 段",
               bool(bound.get("websocket")), str(list(bound.keys())))
+        # 防回滚（评估表 #23）：段里永不带 force 绕过口
+        check("1d · ★ firmware 段不下发 force",
+              "force" not in fw and "force" not in fw2, str(fw))
+
+        # 配置版本倒退（2.0.5 已下发、水位=2.0.5，再配 2.0.4）：
+        # 两条路径都必须拒绝下发，防误配把全队往旧版推。
+        code, unbound, _code, bound = _reload_and_probe(
+            {"ELDER_FIRMWARE_VERSION": "2.0.4", "ELDER_FIRMWARE_URL": url})
+        check("1d · ★ 配置版本低于水位时未绑定不下发 firmware 段",
+              code == 200 and "firmware" not in unbound,
+              str(list(unbound.keys())))
+        check("1d · ★ 配置版本低于水位时已绑定不下发 firmware 段",
+              _code == 200 and "firmware" not in bound,
+              str(list(bound.keys())))
+
+        # 等于水位照常下发（未升级设备还要靠它）；高于水位抬升。
+        code, unbound, _code, bound = _reload_and_probe(
+            {"ELDER_FIRMWARE_VERSION": version, "ELDER_FIRMWARE_URL": url})
+        check("1d · 配置版本等于水位照常下发",
+              (unbound.get("firmware") or {}).get("version") == version,
+              str(unbound.get("firmware")))
+        code, unbound, _code, bound = _reload_and_probe(
+            {"ELDER_FIRMWARE_VERSION": "2.0.6", "ELDER_FIRMWARE_URL": url})
+        check("1d · 配置版本高于水位下发并抬升",
+              (unbound.get("firmware") or {}).get("version") == "2.0.6",
+              str(unbound.get("firmware")))
+
+        # http 明文 URL 拒绝下发（固件侧同样拒，后端先告警）
+        code, unbound, _code, bound = _reload_and_probe(
+            {"ELDER_FIRMWARE_VERSION": "2.0.7",
+             "ELDER_FIRMWARE_URL": "http://152.136.230.132/firmware/x.bin"})
+        check("1d · ★ http 明文 firmware URL 不下发",
+              "firmware" not in unbound and "firmware" not in bound,
+              str(list(unbound.keys())))
     finally:
         # 还原默认环境并重载：不能把配置留给后续断言组
         for key in keys:

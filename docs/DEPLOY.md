@@ -306,7 +306,8 @@ ELDER_FIRMWARE_URL=https://152.136.230.132/firmware/xiaozhi-2.0.5.bin
 
 1. **版本比较由固件自己做**（`firmware/xiaozhi/main/ota.cc` 的
    `IsNewVersionAvailable`），服务端只负责「报告最新可用版本」，不判断设备
-   当前版本、不决定要不要升。配成旧版本号 = 设备认为无需升级，无副作用。
+   当前版本、不决定要不要升。配成低于已下发水位的旧版本号会被
+   服务端拒绝下发（见第 6 条），设备侧也不会降级安装。
 2. **URL 指向的必须是单 app 镜像（CI 产物 `xiaozhi.bin`），不是
    `merged-flash.bin`**。设备的 OTA 升级走 `Ota::Upgrade()` →
    `esp_ota_begin` / `esp_ota_write` 写 **OTA 分区**，只吃单 app 镜像；
@@ -319,6 +320,12 @@ ELDER_FIRMWARE_URL=https://152.136.230.132/firmware/xiaozhi-2.0.5.bin
    过期后设备每次开机都会尝试下载一个 404。
 5. **两个变量只配一个 = 不返回 `firmware` 段**（配置不完整时宁可不返回，
    让设备保持现状，也不下一个缺字段的段让固件白做比较）。
+6. **防回滚（评估表 #23）**：下发段**永不带 `force`**；配置版本低于
+   历史已下发最高版本（水位，存 DB 同目录 `firmware_hwm.txt`，可用
+   `ELDER_FIRMWARE_HWM_FILE` 指定）时**拒绝下发并告警**——想回退
+   分发版本必须先人工处理水位文件并确认固件侧水位也允许（设备
+   已装更高版本后本来就拒降级）。`ELDER_FIRMWARE_URL` **只许
+   https**，http 配置会被拒绝下发（固件侧同样拒明文通道）。
 
 ---
 

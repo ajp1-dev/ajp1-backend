@@ -333,6 +333,24 @@ def _ajp1_mqtt_section(mac: str, request: Request) -> dict[str, Any] | None:
     return section
 
 
+#: 进程内水位兜底（无持久化路径时用；见 _firmware_hwm_path）。
+_firmware_hwm_mem = ""
+_firmware_hwm_warned = False
+
+
+def _firmware_hwm_path() -> Any:
+    """水位文件路径：显式配置 > DB 同目录 > None（进程内兜底）。"""
+    from pathlib import Path
+
+    explicit = (getattr(config, "FIRMWARE_HWM_FILE", "") or "").strip()
+    if explicit:
+        return Path(explicit)
+    db_path = getattr(config, "DB_PATH", None)
+    if db_path is not None:
+        return Path(db_path).parent / "firmware_hwm.txt"
+    return None
+
+
 def _firmware_section() -> dict[str, Any] | None:
     """OTA 响应的 ``firmware`` 段；未配置（任一变量为空）时返回 None。
 
@@ -345,12 +363,50 @@ def _firmware_section() -> dict[str, Any] | None:
     只会让固件白做一次版本比较，不如不返回让设备保持「不 OTA」的现状。
     版本比较由固件自己做（``ota.cc`` 的 ``IsNewVersionAvailable``），
     服务端只报告最新可用版本，不判断设备当前版本。
+
+    防回滚（评估表 #23）：裁决走 ``app.firmware_meta`` 纯函数——
+    永不下发 ``force``、配置版本低于已下发水位拒绝下发、url 只许
+    https。水位持久化在 DB 同目录 ``firmware_hwm.txt``（跨重启
+    不倒退）；读写失败只告警不阻断 OTA 响应（固件侧 NVS 水位是
+    最终防线），但拒绝下发本身必须生效。
     """
+    from ..firmware_meta import decide_firmware_section
+
+    global _firmware_hwm_mem, _firmware_hwm_warned
     version = (config.FIRMWARE_VERSION or "").strip()
     url = (config.FIRMWARE_URL or "").strip()
     if not version or not url:
         return None
-    return {"version": version, "url": url}
+
+    path = _firmware_hwm_path()
+    hwm = _firmware_hwm_mem
+    if path is not None:
+        try:
+            if path.is_file():
+                hwm = path.read_text(encoding="utf-8").strip() or hwm
+        except OSError:
+            log.warning("OTA firmware 水位文件读失败 %s，按进程内水位 %r 裁决",
+                        path, hwm)
+    elif not _firmware_hwm_warned:
+        _firmware_hwm_warned = True
+        log.warning("OTA firmware 水位无持久化路径（非 sqlite 部署），"
+                    "退化为进程内水位，重启后靠固件侧水位兜底")
+
+    section, new_hwm, reason = decide_firmware_section(version, url, hwm)
+    if section is None:
+        log.warning("OTA firmware 段拒绝下发：%s（配置 version=%s url=%s）",
+                    reason, version, url)
+        return None
+    if new_hwm != hwm:
+        _firmware_hwm_mem = new_hwm
+        if path is not None:
+            try:
+                path.write_text(new_hwm + "\n", encoding="utf-8")
+            except OSError:
+                log.warning("OTA firmware 水位落盘失败 %s（进程内水位=%s）",
+                            path, new_hwm)
+        log.info("OTA firmware 水位抬升：%s -> %s", hwm or "(无)", new_hwm)
+    return section
 
 
 def _ensure_activation_code(db: Any, mac: str, request: Any = None) -> ActivationCode:

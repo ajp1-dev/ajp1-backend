@@ -3,6 +3,15 @@
 设计见 docs/设计-AJP1-MQTT事件层.md。权限口径：普通用户只能访问
 owner_id 为自己的 home 下的数据，管理员全量；越权一律 404，
 不泄露资源存在性。
+
+命令分级（评估表 #19/#20）：角色模型现状只有 User.is_admin 布尔
++ Ajp1Home.owner_id 单 owner，无 member/家庭成员表，故最小实现
+不自造 RBAC——普通命令（light_set/remind/device_query/switch_set）
+维持既有可见性口径；危险命令（sos_confirm/cancel/rekey）仅
+home owner 或管理员可下发（非 owner 非管理员仍 404），且必须
+二次确认（confirm=true + reason）、cancel 校验目标事件身份/
+级别/产生设备（线级 §12）、全部尝试审计落库、创建限速更严。
+payload 全命令严格白名单见 ajp1/registry.validate_command。
 """
 from __future__ import annotations
 
@@ -10,13 +19,20 @@ from datetime import timedelta
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .. import models
 from ..ajp1 import get_handler
-from ..ajp1.registry import COMMAND_NAMES, DEVICE_TYPE_NAMES, ROOM_NAMES, validate_command
+from ..ajp1.registry import (
+    COMMAND_NAMES,
+    DANGEROUS_COMMANDS,
+    DEVICE_TYPE_NAMES,
+    ROOM_NAMES,
+    event_uid,
+    validate_command,
+)
 from ..db import get_db
 from ..deps import get_current_user
 from ..models import as_utc
@@ -104,16 +120,86 @@ def _command_dict(c: models.Ajp1Command) -> Dict[str, Any]:
     }
 
 
-def _validate_or_422(command: int, data: Dict[str, Any]) -> None:
-    try:
-        res = validate_command(command, data)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-    if res is None or res is True:
-        return
-    if res is False:
-        raise HTTPException(status_code=422, detail="命令参数校验失败")
-    raise HTTPException(status_code=422, detail=str(res))
+
+# 命令创建限速（按 created_by 计数 ajp1_commands，落库计数
+# 跨重启/多 worker 一致；只数已接受创建，被拒尝试不占额，
+# 与 ratelimit.py「被拦不记账」同口径）。危险命令更严：
+# 正常家属操作一分钟内不会连发 5 次取消/确认/换钥。
+NORMAL_COMMANDS_PER_MINUTE = 120
+DANGEROUS_COMMANDS_PER_MINUTE = 5
+DANGEROUS_COMMANDS_PER_HOUR = 20
+
+
+def _actor_role(user: models.User, home: models.Ajp1Home) -> str:
+    if home.owner_id == user.id:
+        return "owner"
+    return "admin" if user.is_admin else "other"
+
+
+def _auth_level(role: str) -> str:
+    # 线级 §12 取消授权级别：owner 家属 = AUTH_FAMILY，
+    # 管理员 = AUTH_ADMIN；other 无授权。
+    return {"owner": "AUTH_FAMILY", "admin": "AUTH_ADMIN"}.get(role, "none")
+
+
+def _audit(db: Session, user: models.User, home: models.Ajp1Home,
+           dev: models.Ajp1Device, command: int, result: str,
+           reason: str = "", detail: Optional[Dict[str, Any]] = None,
+           command_pk: Optional[int] = None) -> None:
+    """审计落库（调用方 commit）。只记危险命令尝试与管理员下发，
+    范围口径见 models.Ajp1CommandAudit。"""
+    role = _actor_role(user, home)
+    merged = {"auth_level": _auth_level(role)}
+    if detail:
+        merged.update(detail)
+    db.add(models.Ajp1CommandAudit(
+        home_pk=home.id, device_pk=dev.id, command_pk=command_pk,
+        actor_id=user.id, actor_username=user.username or "",
+        actor_role=role, command_no=command,
+        command_name=_name(COMMAND_NAMES, command) or str(command),
+        result=result, reason=(reason or "")[:255], detail=merged,
+        created_at=models.utcnow()))
+
+
+def _reject(db: Session, user: models.User, home: models.Ajp1Home,
+            dev: models.Ajp1Device, command: int, status: int,
+            detail_msg: str, reason: str = "",
+            detail: Optional[Dict[str, Any]] = None) -> HTTPException:
+    """危险命令/管理员命令被拒时先审计落库再抛错。"""
+    if command in DANGEROUS_COMMANDS or user.is_admin:
+        merged = {"reject_status": status}
+        if detail:
+            merged.update(detail)
+        _audit(db, user, home, dev, command, "rejected",
+               reason=reason, detail=merged)
+        db.commit()
+    return HTTPException(status_code=status, detail=detail_msg)
+
+
+def _cancel_target_uid(home: models.Ajp1Home, raw_event_id: Any) -> str:
+    """cancel 的 event_id（两种形态，已过白名单校验）-> 事件去重键。"""
+    if isinstance(raw_event_id, dict):
+        return event_uid(home.home_id, raw_event_id)
+    # 28 位 hex = node_id(12) + key_epoch/boot/seq(16)
+    return f"{home.home_id}:{raw_event_id[:12]}:{raw_event_id[12:]}"
+
+
+def _rate_limited(db: Session, user: models.User, dangerous: bool,
+                  now) -> bool:
+    q = db.query(func.count(models.Ajp1Command.id)).filter(
+        models.Ajp1Command.created_by == user.id)
+    if dangerous:
+        q = q.filter(models.Ajp1Command.command_no.in_(
+            sorted(DANGEROUS_COMMANDS)))
+        minute = q.filter(models.Ajp1Command.created_at
+                          >= now - timedelta(seconds=60)).scalar() or 0
+        hour = q.filter(models.Ajp1Command.created_at
+                        >= now - timedelta(seconds=3600)).scalar() or 0
+        return (minute >= DANGEROUS_COMMANDS_PER_MINUTE
+                or hour >= DANGEROUS_COMMANDS_PER_HOUR)
+    minute = q.filter(models.Ajp1Command.created_at
+                      >= now - timedelta(seconds=60)).scalar() or 0
+    return minute >= NORMAL_COMMANDS_PER_MINUTE
 
 
 # ---------- 请求体 ----------
@@ -124,10 +210,17 @@ class DevicePatch(BaseModel):
 
 
 class CommandCreate(BaseModel):
+    # 顶层未知字段同样拒绝（data 白名单在 registry 层）。
+    model_config = ConfigDict(extra="forbid")
+
     device_id: int
     command: int
     data: Optional[Dict[str, Any]] = None
     expires_in_sec: Optional[int] = 300
+    # 危险命令二次确认（不进 data、不下发设备）：confirm 必须
+    # 为 true 且 reason 非空，缺失 422。普通命令忽略这两字段。
+    confirm: Optional[bool] = None
+    reason: Optional[str] = None
 
 
 # ---------- 端点 ----------
@@ -262,18 +355,81 @@ def create_command(
     user: models.User = Depends(get_current_user),
 ):
     data = payload.data or {}
-    _validate_or_422(payload.command, data)
-    dev = _device_or_404(db, user, payload.device_id)
+    command = payload.command
+    dangerous = command in DANGEROUS_COMMANDS
+    reason = (payload.reason or "").strip()
+
+    dev = db.get(models.Ajp1Device, payload.device_id)
+    if dev is None or dev.revoked_at is not None:
+        raise _404()
+    home = db.get(models.Ajp1Home, dev.home_pk)
+    if home is None:
+        raise _404()
+    # 可见性：非 owner 非管理员一律 404（危险命令尝试留审计，
+    # 响应不泄露存在性）。
+    if not user.is_admin and home.owner_id != user.id:
+        raise _reject(db, user, home, dev, command, 404, "资源不存在",
+                      reason=reason)
+
+    # payload 全命令严格白名单（未知字段/类型/范围 -> 422）。
+    try:
+        err = validate_command(command, data)
+    except ValueError as exc:
+        err = str(exc)
+    if err:
+        raise _reject(db, user, home, dev, command, 422, err,
+                      reason=reason)
+
+    detail: Dict[str, Any] = {}
+    if dangerous:
+        # 二次确认：防误操作与账号被盗后单请求触发。
+        if payload.confirm is not True or not reason or len(reason) > 200:
+            raise _reject(
+                db, user, home, dev, command, 422,
+                "危险命令须二次确认：confirm=true 且填写 reason",
+                reason=reason)
+        detail["hub_online"] = bool(home.hub_online)
+
+    if command == 67:  # cancel：§12 目标事件身份/级别/产生设备
+        uid = _cancel_target_uid(home, data["event_id"])
+        target = (db.query(models.Ajp1Event)
+                  .filter(models.Ajp1Event.event_uid == uid,
+                          models.Ajp1Event.home_pk == home.id)
+                  .first())
+        if target is None:
+            raise _reject(db, user, home, dev, command, 422,
+                          "cancel 目标事件不存在或不属于本家庭",
+                          reason=reason)
+        detail["target_event_no"] = target.event_no
+        detail["target_level"] = target.level
+        # 铁律：普通设备不能取消其他设备产生的（紧急）告警——
+        # cancel 只能下发给产生该事件的设备本身。
+        if target.device_pk is not None and target.device_pk != dev.id:
+            raise _reject(db, user, home, dev, command, 422,
+                          "cancel 只能下发给产生该事件的设备",
+                          reason=reason, detail=detail)
+        # 紧急告警（severity 3）取消更严：reason 须写明已确认
+        # 老人安全（AUTH_FAMILY 条件），不接受空泛一字理由。
+        # 音箱离线时命令只排队不生效、本地告警继续（§12），
+        # 固件侧云端 cancel 不停本地鸣响，见 ajp1_local_alarm。
+        if target.level >= 3 and len(reason) < 4:
+            raise _reject(db, user, home, dev, command, 422,
+                          "取消紧急告警须在 reason 写明已确认老人安全",
+                          reason=reason, detail=detail)
+
+    now = models.utcnow()
+    if _rate_limited(db, user, dangerous, now):
+        raise _reject(db, user, home, dev, command, 429,
+                      "命令创建过于频繁，请稍后再试",
+                      reason=reason, detail=detail)
 
     raw_ttl = 300 if payload.expires_in_sec is None else int(payload.expires_in_sec)
     ttl = max(30, min(3600, raw_ttl))
-    now = models.utcnow()
-
     cmd = models.Ajp1Command(
         home_pk=dev.home_pk,
         device_pk=dev.id,
-        command_no=payload.command,
-        command_name=_name(COMMAND_NAMES, payload.command) or str(payload.command),
+        command_no=command,
+        command_name=_name(COMMAND_NAMES, command) or str(command),
         payload=data,
         state="queued",
         attempts=0,
@@ -282,6 +438,10 @@ def create_command(
         expires_at=now + timedelta(seconds=ttl),
     )
     db.add(cmd)
+    db.flush()
+    if dangerous or user.is_admin:
+        _audit(db, user, home, dev, command, "accepted",
+               reason=reason, detail=detail, command_pk=cmd.id)
     db.commit()
     db.refresh(cmd)
 
@@ -294,7 +454,6 @@ def create_command(
             pass
 
     return _command_dict(cmd)
-
 
 @router.get("/commands/{command_id}")
 def get_command(

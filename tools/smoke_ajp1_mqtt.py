@@ -35,6 +35,12 @@
 M1 去重判据失效（ingest_event 的 uid 查重改 False）→ 第 3 组去重断言变红。
 M2 ACL 判据失效（resolve_home 的 hub 不匹配改 False）→ 第 6 组 ACL 断言变红。
 M3 AJP1 明文拒连门控失效 → 第 10 组明文拒连断言变红。
+M4 危险命令二次确认门控失效 → 第 11 组二次确认断言变红。
+11. 危险命令分级（评估表 #19/#20）：非 owner 发 cancel 404、
+    缺二次确认/reason 422、cancel 目标设备不符/事件不存在
+    422、白名单外字段与越界 bri 422、owner/admin 带确认
+    201、审计落库（accepted/rejected/角色/目标级别）、
+    危险命令限速 429、普通命令不受影响。
 变异子进程用 import hook 在内存里改写 app/ajp1/service.py，不落盘；
 各自用 +100 的 HTTP/MQTT 口，不与父进程抢端口。跳过变异：--no-mutation。
 
@@ -102,6 +108,12 @@ MUTATIONS: dict[str, tuple[str, str, str, list[str]]] = {
         "        if home.hub_device_id != dev_id:",
         "        if False:  # 变异：ACL 失效",
         ["第 6 条 ★ 别人家网关往本家主题发事件不落库（ACL）"],
+    ),
+    "M4": (
+        "app/routers/ajp1.py",
+        "        if payload.confirm is not True or not reason or len(reason) > 200:",
+        "        if False:  # 变异：危险命令二次确认失效",
+        ["第 11 条 ★ 危险命令缺二次确认被拒(422)"],
     ),
     "M3": (
         "app/voice/mqtt_udp.py",
@@ -210,7 +222,9 @@ def seed() -> dict:
     with SessionLocal() as db:
         u1 = models.User(username="ajp1_mom", password_hash=hash_password("x"))
         u2 = models.User(username="ajp1_other", password_hash=hash_password("x"))
-        db.add_all([u1, u2])
+        u3 = models.User(username="ajp1_admin", password_hash=hash_password("x"),
+                         is_admin=True)
+        db.add_all([u1, u2, u3])
         db.flush()
         d1 = models.Device(device_id=MAC_HUB1, name="客厅音箱", owner_id=u1.id)
         d2 = models.Device(device_id=MAC_HUB2, name="别人家音箱", owner_id=u2.id)
@@ -219,6 +233,7 @@ def seed() -> dict:
         return {
             "token1": issue_user_token(u1.id, u1.username),
             "token2": issue_user_token(u2.id, u2.username),
+            "token_admin": issue_user_token(u3.id, u3.username),
             "user1": u1.id,
         }
 
@@ -428,6 +443,7 @@ class FakeHub:
 def run_checks() -> None:
     seeded = seed()
     tok1, tok2 = seeded["token1"], seeded["token2"]
+    tok_admin = seeded["token_admin"]
     home_topic = f"elder/{HOME_ID}"
 
     hub = FakeHub(MAC_HUB1)
@@ -486,7 +502,7 @@ def run_checks() -> None:
     # ---- 命令下行 + 回执 ----
     status, cmd = api("POST", "/api/ajp1/commands", tok1,
                       {"device_id": radar_pk, "command": 64,
-                       "data": {"state": 1, "bri": 200}})
+                       "data": {"state": 1, "bri": 80}})
     check("第 5 条 API 创建命令 201 queued",
           status == 201 and cmd.get("state") == "queued",
           f"status={status} cmd={cmd}")
@@ -716,6 +732,124 @@ def run_checks() -> None:
     allow_hub.close()
     check("第 10 条 ALLOW_PLAINTEXT=1 放行明文 AJP1(CONNACK=0)",
           allow_code == 0, f"ajp1={allow_code:#x}")
+    # ---- 危险命令分级授权（#19/#20）----
+    # 此刻 hub 已断开：命令只排队不下发，正好验 AUTH_FAMILY
+    # 离线只排队口径；fall 事件（seq=42, level=3）已落库。
+    _, body = api("GET", "/api/ajp1/devices", tok1)
+    devs = {d["node_id"]: d for d in body.get("devices", [])}
+    radar_pk = devs.get(NODE_RADAR, {}).get("id")
+    medbox_pk = devs.get(NODE_MEDBOX, {}).get("id")
+    fall_eid = {"node_id": NODE_RADAR, "key_epoch": 0, "boot": 3,
+                "seq": 42}
+    cancel_data = {"event_id": fall_eid, "cancel_reason": 1}
+    confirm = {"confirm": True, "reason": "已电话确认老人安全"}
+
+    status, _ = api("POST", "/api/ajp1/commands", tok2,
+                    {"device_id": radar_pk, "command": 67,
+                     "data": cancel_data, **confirm})
+    check("第 11 条 ★ 非 owner 发危险命令被拒(404)", status == 404,
+          f"status={status}")
+    # 只缺 confirm（reason 给足）：变异 M4 关掉确认门控时
+    # 这条会一路放行到 201，断言必须变红（防假绿）。
+    status, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": radar_pk, "command": 67,
+                     "data": cancel_data,
+                     "reason": "已电话确认老人安全"})
+    check("第 11 条 ★ 危险命令缺二次确认被拒(422)", status == 422,
+          f"status={status}")
+    status, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": radar_pk, "command": 66,
+                     "data": {}, "confirm": True})
+    check("第 11 条 危险命令缺 reason 被拒(422)", status == 422,
+          f"status={status}")
+    status, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": medbox_pk, "command": 67,
+                     "data": cancel_data, **confirm})
+    check("第 11 条 cancel 目标设备不符被拒(422)", status == 422,
+          f"status={status}")
+    status, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": radar_pk, "command": 67,
+                     "data": {"event_id": {**fall_eid, "seq": 424242},
+                              "cancel_reason": 1}, **confirm})
+    check("第 11 条 cancel 目标事件不存在被拒(422)", status == 422,
+          f"status={status}")
+    status, cmd = api("POST", "/api/ajp1/commands", tok1,
+                      {"device_id": radar_pk, "command": 67,
+                       "data": cancel_data, **confirm})
+    check("第 11 条 owner 带确认 cancel L3 事件 201",
+          status == 201 and cmd.get("state") == "queued",
+          f"status={status} cmd={cmd}")
+    status, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": radar_pk, "command": 66,
+                     "data": {}, **confirm})
+    check("第 11 条 owner 带确认 sos_confirm 201", status == 201,
+          f"status={status}")
+    status, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": radar_pk, "command": 69,
+                     "data": {"epoch_new": 2}, **confirm})
+    check("第 11 条 ★ rekey 夹带白名单外字段被拒(422)",
+          status == 422, f"status={status}")
+    status, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": radar_pk, "command": 69,
+                     "data": {}, **confirm})
+    check("第 11 条 owner 带确认 rekey 201", status == 201,
+          f"status={status}")
+    status, _ = api("POST", "/api/ajp1/commands", tok_admin,
+                    {"device_id": radar_pk, "command": 66,
+                     "data": {}, **confirm})
+    check("第 11 条 管理员带确认危险命令 201（须审计）",
+          status == 201, f"status={status}")
+    # 白名单：未知字段/越界一律 422，普通命令不受分级影响
+    s_bri, _ = api("POST", "/api/ajp1/commands", tok1,
+                   {"device_id": radar_pk, "command": 64,
+                    "data": {"state": 1, "bri": 200}})
+    s_unk, _ = api("POST", "/api/ajp1/commands", tok1,
+                   {"device_id": radar_pk, "command": 70,
+                    "data": {"state": 1, "force": 1}})
+    s_slot, _ = api("POST", "/api/ajp1/commands", tok1,
+                    {"device_id": medbox_pk, "command": 65,
+                     "data": {"slot": 0, "mode": 1}})
+    check("第 11 条 ★ 白名单外字段/越界 payload 被拒(422)",
+          s_bri == 422 and s_unk == 422 and s_slot == 422,
+          f"bri={s_bri} unk={s_unk} slot={s_slot}")
+    s_sw, _ = api("POST", "/api/ajp1/commands", tok1,
+                  {"device_id": radar_pk, "command": 70,
+                   "data": {"state": 1}})
+    s_q, _ = api("POST", "/api/ajp1/commands", tok1,
+                 {"device_id": radar_pk, "command": 68, "data": {}})
+    check("第 11 条 普通命令不受分级影响(201)",
+          s_sw == 201 and s_q == 201, f"switch={s_sw} query={s_q}")
+    # 审计落库：accepted/rejected/角色/目标级别/reason
+    from app import models as app_models
+    from app.db import SessionLocal
+    with SessionLocal() as db:
+        audits = db.query(app_models.Ajp1CommandAudit).all()
+    accepted = [a for a in audits if a.result == "accepted"]
+    rejected = [a for a in audits if a.result == "rejected"]
+    cancel_ok = [a for a in accepted if a.command_no == 67]
+    check("第 11 条 ★ 审计落库（危险命令 accepted/rejected 全记）",
+          len(accepted) >= 4 and len(rejected) >= 5
+          and any(a.actor_role == "admin" for a in accepted)
+          and any(a.actor_role == "other" for a in rejected)
+          and bool(cancel_ok)
+          and cancel_ok[0].detail.get("target_level") == 3
+          and cancel_ok[0].detail.get("auth_level") == "AUTH_FAMILY"
+          and cancel_ok[0].reason == "已电话确认老人安全"
+          and cancel_ok[0].command_pk is not None,
+          f"accepted={len(accepted)} rejected={len(rejected)}")
+    # 危险命令限速：把每分钟上限压到 1（本分钟已接受 3 条）
+    from app.routers import ajp1 as ajp1_router
+    saved_limit = ajp1_router.DANGEROUS_COMMANDS_PER_MINUTE
+    try:
+        ajp1_router.DANGEROUS_COMMANDS_PER_MINUTE = 1
+        status, _ = api("POST", "/api/ajp1/commands", tok1,
+                        {"device_id": radar_pk, "command": 66,
+                         "data": {}, **confirm})
+    finally:
+        ajp1_router.DANGEROUS_COMMANDS_PER_MINUTE = saved_limit
+    check("第 11 条 ★ 危险命令超限速被拒(429)", status == 429,
+          f"status={status}")
+
 
 
 # ================================================================ TLS 子进程

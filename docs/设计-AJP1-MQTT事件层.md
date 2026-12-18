@@ -83,7 +83,7 @@ elder/{home_id}/hub/event                   网关事件 31 等（网关发布�
   "correlation": "00070000002a",
   "command": 64,
   "name": "light_set",
-  "data": {"state": 1, "bri": 200},
+  "data": {"state": 1, "bri": 80},
   "expires_at": 1797095428
 }
 ```
@@ -140,6 +140,17 @@ API 创建命令 → 网关在线则立即 publish 到设备 command 主题（Qo
 - `POST /api/ajp1/commands` 下发命令；`GET /api/ajp1/commands/{id}` 查回执状态
 
 鉴权沿用现有用户 JWT + owner 作用域。首页 summary 后续期再并入多设备视图。
+
+命令分级（评估表 #19/#20，2026-12-18）：角色模型只有
+`User.is_admin` + `Ajp1Home.owner_id`（无 member 表），不自造
+RBAC。普通命令维持 owner 可见性；危险命令
+sos_confirm(66)/cancel(67)/rekey(69) 仅 owner 或管理员可下发
+（非 owner 非管理员 404），须二次确认 `confirm=true` + `reason`，
+cancel 校验目标事件存在于本家庭、只能下发给产生设备、L3 取消
+reason 须写明已确认老人安全（§12 AUTH_FAMILY/AUTH_ADMIN）；
+全部危险尝试与管理员下发审计落 `ajp1_command_audits`；
+创建限速普通 120/分钟、危险 5/分钟+20/小时（429）。
+payload 全命令严格白名单（未知字段/越界 422，bri 量程 0-100）。
 
 ### 3.9 与现有业务的集成点
 
